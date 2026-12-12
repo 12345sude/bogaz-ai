@@ -1,0 +1,8 @@
+﻿Aşama,Sayı,Açıklama
+Ham AIS dosyası (gün),53,53 günlük JSON
+Tanker geçişi,461,gecis_katalogu.csv
+Kalite filtresinden geçen,377,egitime_uygun
+Veri hatası taşıyan (çıkarıldı),3,veri_hatasi
+Açık senaryo (eğitimden çıkarıldı),3,acik_01-03
+Eğitim + doğrulama,371,281 farklı gemi
+Her katta test,~46,"8 kat, aynı gemi iki tarafta bulunmaz"

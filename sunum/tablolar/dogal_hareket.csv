@@ -1,0 +1,10 @@
+﻿Senaryo,İz,Ort. |rota değişimi| (°/30 sn),%95 |rota değişimi| (°),Ort. |hız değişimi| (kn/30 sn),Hız aralığı (kn)
+acik_01,Gerçek,2.6,9.2,0.063,7.8-9.7
+acik_01,Yapay kaptan,2.85,9.4,0.047,8.1-9.8
+acik_01,Baseline,1.91,7.0,0.002,9.1-9.1
+acik_02,Gerçek,1.86,7.1,0.132,7.3-10.8
+acik_02,Yapay kaptan,2.15,7.5,0.096,8.6-10.8
+acik_02,Baseline,1.91,7.0,0.003,9.1-9.1
+acik_03,Gerçek,2.27,7.5,0.103,7.8-11.4
+acik_03,Yapay kaptan,3.84,14.9,0.117,8.7-12.1
+acik_03,Baseline,1.8,6.3,0.011,9.1-9.1

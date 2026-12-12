@@ -1,0 +1,23 @@
+# organizatörün verdiği veri ve belgeler
+ais_data/
+veri/
+finaller/
+senaryolar/
+paket_v1_kalan/
+dokuman/
+/acik_0*.json
+/statik_harita.geojson
+/gecis_katalogu.csv
+/kesilmis_gecisler.csv
+/README (1).md
+# üretilenler
+.venv/
+__pycache__/
+sim_onbellek/
+teslim/
+video/
+sunum/tablolar/anomali_olaylari.csv
+.claude/
+.vscode/
+~$*
+cikti/kontrol_raporu.txt

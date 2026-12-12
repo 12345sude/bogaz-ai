@@ -1,0 +1,20 @@
+﻿Hiperparametre,Değer,Yol (m),Zaman (sn),Hız (kn)
+Ridge: alfa,0.1,80.72,135.56,0.6649
+Ridge: alfa,1.0,80.73,135.14,0.6636
+Ridge: alfa,3.0,80.99,135.19,0.6636
+Ridge: alfa,10.0,81.56,135.8,0.6643
+Ridge: alfa,30.0,82.22,137.43,0.6663
+Ridge: alfa,100.0,83.35,145.31,0.6782
+Ridge: alfa,300.0,84.94,172.35,0.7264
+Ridge: alfa,1000.0,87.4,236.85,0.8584
+k-en yakın komşu: k,3.0,89.61,177.0,0.7968
+k-en yakın komşu: k,5.0,85.52,171.56,0.7605
+k-en yakın komşu: k,10.0,82.54,169.45,0.733
+k-en yakın komşu: k,20.0,82.98,179.4,0.7477
+k-en yakın komşu: k,40.0,84.14,199.05,0.7798
+k-en yakın komşu: k,80.0,85.68,225.7,0.8351
+Rastgele orman: yaprakta en az örnek,2.0,81.17,201.4,0.7869
+Rastgele orman: yaprakta en az örnek,5.0,80.92,220.67,0.826
+Rastgele orman: yaprakta en az örnek,10.0,81.83,240.94,0.87
+Rastgele orman: yaprakta en az örnek,20.0,83.49,257.64,0.9129
+Rastgele orman: yaprakta en az örnek,40.0,86.07,290.01,0.9869

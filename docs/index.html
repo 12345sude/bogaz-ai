@@ -1,0 +1,2562 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<script>
+// Sunucusuz sürüm: ./api/... istekleri önceden hazırlanmış .json.gz dosyalarından yanıtlanır
+(() => {
+  const asil = window.fetch.bind(window);
+  window.fetch = async (u, s) => {
+    if (typeof u !== 'string' || !u.startsWith('./api/')) return asil(u, s);
+    const r = await asil(u + '.json.gz');
+    if (!r.ok) return new Response(JSON.stringify({ detail: 'Bu veri çevrimiçi sürümde yok' }), { status: r.status });
+    return new Response(r.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/json' } });
+  };
+})();
+</script>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BOĞAZ-AI | Boğaz Tanker Simülatörü</title>
+<script src="yerel/three.min.js"></script>
+<style>
+  @import url('yerel/yazi.css');
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body { background: #030711; color: #e2e8f0; font-family: 'Inter', sans-serif; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+
+  .topbar {
+    min-height: 46px; flex-wrap: wrap; background: rgba(6, 12, 24, 0.96); border-bottom: 1px solid rgba(56, 189, 248, 0.3);
+    display: flex; align-items: center; justify-content: space-between; padding: 5px 12px; z-index: 20; gap: 5px 8px;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; white-space: nowrap; }
+  .badge { background: rgba(16, 185, 129, 0.18); border: 1px solid #10b981; color: #34d399; padding: 2px 7px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+  .controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .btn {
+    background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.25); color: #cbd5e1;
+    padding: 4px 8px; border-radius: 5px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; white-space: nowrap;
+  }
+  .btn:hover { border-color: #38bdf8; color: #fff; }
+  .btn.active { background: rgba(2, 132, 199, 0.35); border-color: #38bdf8; color: #7dd3fc; }
+  .btn.warn { border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; }
+  .btn.danger { border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
+  .btn.success { border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
+  .layer-toggle { display: inline-flex; align-items: center; gap: 4px; }
+  .sep { width: 1px; height: 20px; background: rgba(148, 163, 184, 0.2); margin: 0 2px; }
+
+  .workspace { flex: 1; display: grid; grid-template-columns: 295px 1fr 325px; position: relative; overflow: hidden; }
+  .side-panel {
+    background: rgba(6, 12, 24, 0.91); backdrop-filter: blur(10px);
+    border-right: 1px solid rgba(56, 189, 248, 0.18); padding: 9px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; z-index: 10;
+  }
+  .side-panel.right { border-right: none; border-left: 1px solid rgba(56, 189, 248, 0.18); }
+  .card { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 7px; padding: 8px 10px; }
+  .card-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #38bdf8; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+  .schema-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(2, 6, 23, 0.88); }
+  .schema-modal.hidden { display: none; }
+  .schema-card { width: min(900px, 100%); max-height: 90vh; overflow: auto; padding: 16px; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 12px; background: #07101e; }
+  .schema-note { color: #fbbf24; font-size: 11px; margin: 8px 0; }
+  #schemaSummary { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto; padding: 12px; border-radius: 7px; background: #020617; color: #cbd5e1; font: 11px/1.5 'JetBrains Mono', monospace; }
+  body.map-expanded { overflow: hidden; }
+  #encCard.is-expanded { position: fixed; inset: 12px; z-index: 55; display: flex; flex-direction: column; background: #07101e; }
+  #encCard.is-expanded #encCanvas { flex: 1; width: 100%; height: auto; min-height: 0; }
+
+  .metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .metric { background: rgba(2, 6, 23, 0.68); padding: 5px 7px; border-radius: 5px; border: 1px solid rgba(51, 65, 85, 0.55); }
+  .metric .lbl { font-size: 8.5px; color: #94a3b8; text-transform: uppercase; }
+  .metric .val { font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
+  .val.good { color: #34d399; }
+  .val.warn { color: #fbbf24; }
+  .val.crit { color: #f87171; }
+
+  .xai-bar-wrap { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
+  .xai-row { font-size: 10px; }
+  .xai-lbl { display: flex; justify-content: space-between; color: #cbd5e1; margin-bottom: 2px; font-family: 'JetBrains Mono', monospace; font-size: 9.5px; }
+  .xai-track { width: 100%; height: 6px; background: rgba(2, 6, 23, 0.85); border-radius: 3px; overflow: hidden; }
+  .xai-fill { height: 100%; transition: width 0.3s ease; }
+
+  .viewport-wrap { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  #glCanvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  #glCanvas:active { cursor: grabbing; }
+  #arOverlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+
+  .ar-tag {
+    position: absolute; transform: translate(-50%, -100%);
+    background: rgba(4, 11, 22, 0.88); border: 1px solid rgba(56, 189, 248, 0.65);
+    padding: 3px 7px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 10px;
+    color: #e0f2fe; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.6);
+  }
+  .ar-tag.danger { border-color: #ef4444; background: rgba(69, 10, 10, 0.92); color: #fecaca; }
+  .ar-tag.landmark { border-color: rgba(251, 191, 36, 0.65); color: #fde68a; background: rgba(15, 23, 42, 0.78); font-family: 'Inter', sans-serif; font-weight: 600; font-size: 10px; }
+
+  .bridge-hud {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; background: rgba(4, 10, 20, 0.85); backdrop-filter: blur(8px);
+    border: 1px solid rgba(56, 189, 248, 0.38); padding: 6px 14px; border-radius: 20px;
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px; pointer-events: none; white-space: nowrap;
+  }
+  .hud-item span { color: #94a3b8; font-size: 9px; margin-right: 4px; }
+  .hud-item b { color: #38bdf8; }
+
+  .loc-bar {
+    position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 5px; background: rgba(4, 10, 20, 0.9); border: 1px solid rgba(148, 163, 184, 0.25);
+    padding: 5px 8px; border-radius: 8px; z-index: 15;
+  }
+
+  #encCanvas { width: 100%; height: 320px; cursor: grab; background: #c9cdd1; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.25); display: block; }
+  .enc-wrap { position: relative; }
+  #encCard.is-expanded .enc-wrap { flex: 1; min-height: 0; display: flex; }
+  .enc-tools { position: absolute; top: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .enc-tools button { width: 26px; height: 26px; border-radius: 50%; border: none; background: rgba(17,24,39,0.88); color: #e2e8f0; font-size: 13px; cursor: pointer; }
+  .enc-tools button:hover, .enc-tools button.active { background: #0284c7; }
+  #encTip { position: absolute; display: none; pointer-events: none; z-index: 5; background: rgba(4,11,22,0.94); border: 1px solid #38bdf8; border-radius: 5px; padding: 5px 8px; font: 10.5px/1.5 'JetBrains Mono', monospace; color: #e0f2fe; white-space: pre; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; font-size: 9px; color: #94a3b8; margin-top: 4px; }
+  .leg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; vertical-align: middle; }
+
+  .log-box { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; line-height: 1.4; max-height: 135px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .log-entry { padding: 4px 6px; border-radius: 4px; background: rgba(2, 6, 23, 0.68); border-left: 3px solid #38bdf8; }
+  .log-entry.warn { border-left-color: #f59e0b; color: #fef3c7; }
+  .log-entry.crit { border-left-color: #ef4444; color: #fee2e2; }
+  .log-entry.good { border-left-color: #10b981; color: #d1fae5; }
+
+  .anom-item {
+    background: rgba(2, 6, 23, 0.72); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 5px;
+    padding: 5px 7px; cursor: pointer; transition: all 0.15s;
+  }
+  .speed-box { display: flex; align-items: center; gap: 4px; flex: none; }
+  .speed-now { font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 700; color: #030711; background: #38bdf8; padding: 3px 8px; border-radius: 5px; min-width: 44px; text-align: center; }
+  .target { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; background: rgba(2,6,23,0.65); padding: 5px 7px; border-radius: 4px; border-left: 3px solid #38bdf8; }
+  .target.uyari { border-left-color: #f59e0b; background: rgba(69, 45, 3, 0.45); }
+  .target.kritik { border-left-color: #ef4444; background: rgba(69, 10, 10, 0.55); }
+  .target .nums { grid-column: 1 / -1; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #cbd5e1; display: flex; justify-content: space-between; }
+  .rozet { font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 3px; background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .rozet.uyari { background: #f59e0b; color: #1c1003; }
+  .rozet.kritik { background: #ef4444; color: #fff; }
+  .ar-tag.uyari { border-color: #f59e0b; color: #fde68a; }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .alarm-banner { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 6px; font-weight: 700; font-size: 12px; white-space: nowrap; pointer-events: none; display: none; }
+  .demo-banner { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); padding: 5px 12px; border-radius: 6px; font-weight: 600; font-size: 11px; text-align: center; max-width: 78%; pointer-events: none; background: rgba(91,33,182,0.92); color: #ede9fe; border: 1px solid #a78bfa; }
+  .demo-banner:empty { display: none; }
+  .alarm-banner.uyari { display: block; background: rgba(245,158,11,0.92); color: #1c1003; }
+  .alarm-banner.kritik { display: block; background: rgba(220,38,38,0.94); color: #fff; }
+  /* Yakınlaşma alarm ışıkları: saniyede en çok 1 yanıp sönme (ışığa duyarlılık sınırının altında) */
+  #alarmIsik { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+  #alarmIsik.uyari { box-shadow: inset 0 0 70px 12px rgba(245,158,11,0.75); animation: alarmNabiz 1.8s ease-in-out infinite; }
+  #alarmIsik.kritik { box-shadow: inset 0 0 110px 26px rgba(239,68,68,0.9); animation: alarmNabiz 1s ease-in-out infinite; }
+  @keyframes alarmNabiz { 0%, 100% { opacity: 0.15; } 50% { opacity: 1; } }
+  .alarm-kule { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 7px; padding: 8px 10px 8px 8px; border-radius: 10px; background: rgba(3,7,17,0.82); border: 1px solid #334155; pointer-events: none; }
+  .lamba { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 700; color: #64748b; }
+  .lamba i { width: 20px; height: 20px; border-radius: 50%; background: #1e293b; border: 2px solid #475569; }
+  .lamba.yanik { color: #f8fafc; }
+  .lamba.yanik.kritik i { background: #ef4444; border-color: #fecaca; box-shadow: 0 0 22px 7px rgba(239,68,68,0.9); animation: alarmNabiz 1s ease-in-out infinite; }
+  .lamba.yanik.uyari i { background: #f59e0b; border-color: #fde68a; box-shadow: 0 0 20px 6px rgba(245,158,11,0.85); animation: alarmNabiz 1.8s ease-in-out infinite; }
+  .lamba.yanik.guvenli i { background: #10b981; border-color: #a7f3d0; box-shadow: 0 0 12px 3px rgba(16,185,129,0.6); }
+  @media (prefers-reduced-motion: reduce) { #alarmIsik, .lamba i { animation: none !important; } #alarmIsik.uyari, #alarmIsik.kritik { opacity: 0.8; } }
+  .grafik-izgara { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grafik-izgara canvas { width: 100%; height: 235px; display: block; background: #0b1424; border-radius: 8px; }
+  .analiz-resim { width: 100%; display: block; border-radius: 8px; background: #fff; margin-bottom: 4px; }
+  .analiz-bolum h3 { font-size: 13px; color: #e2e8f0; margin: 18px 0 8px; }
+  .analiz-tablo { border-collapse: collapse; font-size: 11px; margin-bottom: 12px; }
+  .analiz-tablo th, .analiz-tablo td { border-bottom: 1px solid #334155; padding: 4px 9px; text-align: left; white-space: nowrap; }
+  .analiz-tablo th { color: #94a3b8; font-weight: 600; }
+  .ais-govde { display: grid; grid-template-columns: 210px 1fr; gap: 12px; height: 60vh; }
+  .ais-liste { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .ais-liste button { display: flex; justify-content: space-between; gap: 10px; text-align: left; flex-shrink: 0; }
+  .anom-item:hover { border-color: #f87171; background: rgba(69, 10, 10, 0.35); }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">
+    <span>🚢 BOĞAZ-AI</span>
+    <span class="badge" id="veriRozeti">SENARYO YÜKLENİYOR…</span>
+  </div>
+  <div class="speed-box" title="1x = gerçek zaman">
+    <span class="speed-now" id="speedNow">10x</span>
+    <button class="btn" id="speed1" onclick="setSimSpeed(1)">1x</button>
+    <button class="btn" id="speed5" onclick="setSimSpeed(5)">5x</button>
+    <button class="btn active" id="speed10" onclick="setSimSpeed(10)">10x</button>
+    <button class="btn" id="speed20" onclick="setSimSpeed(20)">20x</button>
+    <button class="btn active" id="btnPause" onclick="togglePause()">❚❚ Duraklat</button>
+    <button class="btn" onclick="resetSim()">↺ Başa al</button>
+    <div class="sep"></div>
+    <button class="btn success" id="sc_acik_01" onclick="loadScenario('acik_01')">S1</button>
+    <button class="btn success" id="sc_acik_02" onclick="loadScenario('acik_02')">S2</button>
+    <button class="btn success" id="sc_acik_03" onclick="loadScenario('acik_03')">S3</button>
+    <select class="btn" id="scenarioSelect" onchange="loadScenario(this.value)"><option value="">Senaryo…</option></select>
+  </div>
+  <div class="controls">
+    <button class="btn active" id="camBridge" onclick="setCamera('bridge')">🔭 Köprüüstü</button>
+    <button class="btn" id="camBow" onclick="setCamera('bow')">⚓ Pruva</button>
+    <button class="btn" id="camDrone" onclick="setCamera('drone')">🚁 Drone</button>
+    <button class="btn" id="camFree" onclick="setCamera('free')">🌐 Serbest</button>
+    <label class="btn layer-toggle"><input id="toggleAR" type="checkbox" checked> AR etiketleri</label>
+    <label class="btn layer-toggle"><input id="toggleRouteFan" type="checkbox" checked> Görsel rota fanı</label>
+    <label class="btn layer-toggle"><input id="toggleAlarm" type="checkbox" checked> Alarm ışıkları</label>
+    <div class="sep"></div>
+    <button class="btn active" id="todSunset" onclick="setTimeOfDay('sunset')">🌅 Kızıl Gece (Boğaz)</button>
+    <button class="btn" id="todDay" onclick="setTimeOfDay('day')">☀️ Öğle</button>
+    <button class="btn" id="todNight" onclick="setTimeOfDay('night')">🌙 Gece</button>
+    <div class="sep"></div>
+    <button class="btn warn" data-demo="serit" onclick="demoOlay('serit')">⚠️ Şerit İhlali</button>
+    <button class="btn warn" data-demo="sahte" onclick="demoOlay('sahte')">📡 AIS Spoofing</button>
+    <button class="btn danger" data-demo="akinti" onclick="demoOlay('akinti')">🌊 Kandilli Akıntısı</button>
+    <button class="btn warn" onclick="runHyperspeedThreeScenarioAudit()">⚡ Açık senaryo sonuçları</button>
+    <div class="sep"></div>
+    <label class="btn success" style="cursor:pointer;">
+      📂 Senaryo / AIS JSON Yükle
+      <input type="file" id="aisFileInput" accept=".json" multiple style="display:none" onchange="handleScenarioOrAISUpload(event)">
+    </label>
+    <button class="btn success" onclick="aisKlasoruAc()">📁 AIS Klasörü</button>
+    <button class="btn success" onclick="grafikAc()">📊 Grafikler</button>
+    <button class="btn" onclick="toggleSchemaModal()">{} Veri Şeması</button>
+    <button class="btn" onclick="exportBlackBox()">💾 Jüri Raporu</button>
+  </div>
+</div>
+
+<div class="workspace">
+  <!-- LEFT PANEL -->
+  <div class="side-panel">
+    <div class="card" style="border-color: rgba(16, 185, 129, 0.45);">
+      <div class="card-title"><span>SENARYO METRİKLERİ (kontrol.py)</span><span id="backendStatus" style="color:#fbbf24;">YEREL MOTOR</span></div>
+      <div class="metric-grid">
+        <div class="metric"><div class="lbl">YOL HATASI</div><div class="val" id="kpiSim">—</div></div>
+        <div class="metric"><div class="lbl">ZAMAN / HIZ HATASI</div><div class="val" id="kpiRmse">—</div></div>
+        <div class="metric"><div class="lbl">EN YAKIN GEÇİŞ / KARAYA OTURMA</div><div class="val" id="kpiSafe">—</div></div>
+        <div class="metric"><div class="lbl">ŞU AN EN YAKIN GEMİ</div><div class="val" id="kpiObb">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>CANLI TELEMETRİ</span><span id="aisSourceTag" style="color:#38bdf8;">245m×42m</span></div>
+      <div class="metric-grid">
+        <div class="metric"><div class="lbl">KONUM (LAT/LON)</div><div class="val" id="mPos" style="font-size:10.5px;">41.008°N 28.995°E</div></div>
+        <div class="metric"><div class="lbl">HIZ (SOG)</div><div class="val" id="mSog">10.4 kn <span style="font-size:10px;color:#38bdf8;">(-2.8)</span></div></div>
+        <div class="metric"><div class="lbl">ROTA (COG)</div><div class="val" id="mHdg">018° / 021°</div></div>
+        <div class="metric"><div class="lbl">SU ÇEKİMİ</div><div class="val" id="mSquat">—</div></div>
+        <div class="metric"><div class="lbl">EN KÜÇÜK CPA (YAKLAŞAN)</div><div class="val" id="mCpa">—</div></div>
+        <div class="metric"><div class="lbl">EN YÜKSEK RİSK SKORU</div><div class="val" id="mRisk">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>RİSK BİLEŞENLERİ (EN RİSKLİ GEMİ)</span></div>
+      <div class="xai-bar-wrap">
+        <div class="xai-row">
+          <div class="xai-lbl"><span>CPA yakınlığı</span><b id="xaiTssVal">—</b></div>
+          <div class="xai-track"><div class="xai-fill" id="xaiTssBar" style="width:52%;background:#38bdf8;"></div></div>
+        </div>
+        <div class="xai-row">
+          <div class="xai-lbl"><span>TCPA yakınlığı</span><b id="xaiCurVal">—</b></div>
+          <div class="xai-track"><div class="xai-fill" id="xaiCurBar" style="width:31%;background:#a855f7;"></div></div>
+        </div>
+        <div class="xai-row">
+          <div class="xai-lbl"><span>Anlık mesafe yakınlığı</span><b id="xaiColVal">—</b></div>
+          <div class="xai-track"><div class="xai-fill" id="xaiColBar" style="width:17%;background:#10b981;"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>CPA / TCPA ZAMAN GRAFİĞİ</span><span id="miniAd" style="color:#94a3b8;text-transform:none;letter-spacing:0;"></span></div>
+      <canvas id="miniCpa" style="width:100%;height:92px;display:block;"></canvas>
+      <canvas id="miniTcpa" style="width:100%;height:72px;display:block;"></canvas>
+    </div>
+
+    <div class="card" style="flex:1; display:flex; flex-direction:column;">
+      <div class="card-title"><span>SİSTEM / SİMÜLASYON GÜNLÜĞÜ</span></div>
+      <div class="log-box" id="aiLogs"></div>
+    </div>
+  </div>
+
+  <!-- CENTER 3D VIEWPORT -->
+  <div class="viewport-wrap" id="viewportWrap">
+    <canvas id="glCanvas"></canvas>
+    <div id="arOverlay"></div>
+
+    <div class="bridge-hud">
+      <div class="hud-item"><span>BÖLGE:</span><b id="hudRegion">SARAYBURNU - KIZ KULESİ GİRİŞİ</b></div>
+      <div class="hud-item"><span>SİM. ZAMANI:</span><b id="hudClock">00:00:00</b></div>
+      <div class="hud-item"><span>HIZ ÇARPANI:</span><b id="hudSpeed" style="color:#fbbf24;">10x</b></div>
+    </div>
+    <div id="alarmIsik"></div>
+    <div class="alarm-kule" id="alarmKule">
+      <div class="lamba kritik"><i></i>KRİTİK</div>
+      <div class="lamba uyari"><i></i>YAKINLAŞMA</div>
+      <div class="lamba guvenli"><i></i>GÜVENLİ</div>
+    </div>
+    <div class="alarm-banner" id="alarmBanner"></div>
+    <div class="demo-banner" id="demoBanner"></div>
+
+    <div class="loc-bar">
+      <span style="font-size:10px;color:#94a3b8;align-self:center;margin-right:4px;font-weight:700;">BÖLGEYE GİT:</span>
+      <button class="btn" onclick="teleportTo(0.06)">1. Sarayburnu & Kız Kulesi</button>
+      <button class="btn" onclick="teleportTo(0.24)">2. Ortaköy & 15 Temmuz</button>
+      <button class="btn" onclick="teleportTo(0.47)">3. Kandilli & Rumeli Hisarı</button>
+      <button class="btn" onclick="teleportTo(0.83)">4. YSS Köprüsü & Karadeniz</button>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="side-panel right">
+    <div class="card" id="encCard">
+      <div class="card-title">
+        <span>BOĞAZ DENİZ HARİTASI 1:22.000</span>
+        <button class="btn" id="encExpandButton" onclick="toggleEncExpanded()">⛶ Büyüt</button>
+      </div>
+      <div class="enc-wrap">
+        <canvas id="encCanvas" width="300" height="320"></canvas>
+        <div class="enc-tools">
+          <button onclick="encZoom(1.5)" title="Yakınlaştır">+</button>
+          <button onclick="encZoom(1/1.5)" title="Uzaklaştır">−</button>
+          <button id="encTakipBtn" class="active" onclick="encTakipEt()" title="Tankeri takip et">⌖</button>
+          <button onclick="encTumu()" title="Bütün Boğaz">⤢</button>
+        </div>
+        <div id="encTip"></div>
+      </div>
+      <div class="legend">
+        <span><i class="leg-dot" style="background:#e5322d;"></i>Tanker</span>
+        <span><i class="leg-dot" style="background:#f7e017;"></i>Yük</span>
+        <span><i class="leg-dot" style="background:#3b4cf0;"></i>Yolcu</span>
+        <span><i class="leg-dot" style="background:#4fe3d0;"></i>Römorkör/Kılavuz</span>
+        <span><i class="leg-dot" style="background:#ff9a1f;"></i>Balıkçı</span>
+        <span><i class="leg-dot" style="background:#fff;"></i>Diğer</span>
+        <span><i class="leg-dot" style="background:#10b981;"></i>Yapay kaptan izi</span>
+        <span><i class="leg-dot" style="background:#d97706;"></i>Gerçek iz</span>
+        <span><i class="leg-dot" style="background:#62aedb;"></i>0-5 m</span>
+        <span><i class="leg-dot" style="background:#93cbe8;"></i>5-10 m</span>
+        <span><i class="leg-dot" style="background:#bfe3f4;"></i>10-20 m</span>
+        <span><i class="leg-dot" style="background:#c65bd0;"></i>Trafik ayırım</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>AIS ANOMALİ ÖRNEKLERİ</span><span class="btn" style="padding:2px 6px;font-size:9.5px;" onclick="loadServerAnomalies()">🔄 Tara</span></div>
+      <div id="anomalyCatalogList" style="display:flex; flex-direction:column; gap:5px; max-height:145px; overflow-y:auto;">
+        <div class="anom-item">Gerçek AIS örnekleri yükleniyor...</div>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1;">
+      <div class="card-title"><span>YAKIN HEDEF GEMİLER (2 NM)</span><span id="targetCount"></span></div>
+      <div id="targetList" style="display:flex; flex-direction:column; gap:5px; font-size:10.5px;"></div>
+    </div>
+  </div>
+</div>
+
+<div id="grafikModal" class="schema-modal hidden" role="dialog" aria-modal="true" aria-labelledby="grafikBaslik">
+  <div class="schema-card" style="width:min(1380px,100%);">
+    <div class="card-title">
+      <span id="grafikBaslik">GRAFİKLER</span>
+      <span style="display:flex;gap:6px;">
+        <button class="btn active" id="sekmeCanli" onclick="grafikSekme('canli')">Bu senaryo</button>
+        <button class="btn" id="sekmeAnaliz" onclick="grafikSekme('analiz')">Veri ve model analizi</button>
+        <button class="btn" onclick="document.getElementById('grafikModal').classList.add('hidden')">Kapat</button>
+      </span>
+    </div>
+    <div class="grafik-izgara" id="grafikCanli">
+      <canvas id="gYanal"></canvas><canvas id="gHiz"></canvas><canvas id="gCpa"></canvas><canvas id="gTcpa"></canvas><canvas id="gRisk"></canvas><canvas id="gSayi"></canvas>
+    </div>
+    <div class="analiz-bolum" id="grafikAnaliz" style="display:none;"></div>
+  </div>
+</div>
+
+<div id="aisModal" class="schema-modal hidden" role="dialog" aria-modal="true" aria-labelledby="aisBaslik">
+  <div class="schema-card">
+    <div class="card-title">
+      <span id="aisBaslik">AIS KLASÖRÜ</span>
+      <button class="btn" onclick="document.getElementById('aisModal').classList.add('hidden')">Kapat</button>
+    </div>
+    <p class="schema-note">Gün seçin, sonra oynatılacak tanker geçişine basın. Gemi burada gerçek AIS izini izler; yapay kaptan yalnızca S1, S2, S3 ve final senaryolarında sürer. Saatler UTC.</p>
+    <div class="ais-govde"><div class="ais-liste" id="aisGunler"></div><div class="ais-liste" id="aisGecisler"></div></div>
+  </div>
+</div>
+
+<div id="schemaModal" class="schema-modal hidden" role="dialog" aria-modal="true" aria-labelledby="schemaTitle">
+  <div class="schema-card">
+    <div class="card-title">
+      <span id="schemaTitle">AIS JSON VERİ ŞEMASI / KALİTE ÖZETİ</span>
+      <button class="btn" onclick="toggleSchemaModal()">Kapat</button>
+    </div>
+    <p class="schema-note">Bu panel alanları denetler; veriyi otomatik onarmaz. Model/seyir güvenliği veya AIS sahteciliği doğrulaması değildir.</p>
+    <pre id="schemaSummary">Henüz bir AIS dosyası yüklenmedi.</pre>
+  </div>
+</div>
+
+<script>
+// ============================================================================
+// 1. REAL BOSPHORUS CHANNEL GEOMETRY & EXACT SPLINE PROJECTION
+// ============================================================================
+// Her iki yönde 1 birim = 5,2 m; yönler ve kıyı biçimi bozulmaz
+const LON_BIRIM = 1934;
+const METRE_BIRIM = 5.205;
+function latLonToWorld(lat, lon) {
+  const x = ((lon - 29.06) / 0.12) * LON_BIRIM;
+  const z = -((lat - 41.10) / 0.15) * 3200;
+  return { x, z };
+}
+function worldToLatLon(x, z) {
+  const lon = 29.06 + (x / LON_BIRIM) * 0.12;
+  const lat = 41.10 - (z / 3200) * 0.15;
+  return { lat, lon };
+}
+
+const bosphorusWaypoints = [
+  { lat: 40.960, lon: 28.995, halfW: 560 },
+  { lat: 40.995, lon: 28.998, halfW: 390 },
+  { lat: 41.015, lon: 29.002, halfW: 270 },
+  { lat: 41.032, lon: 29.015, halfW: 245 },
+  { lat: 41.046, lon: 29.032, halfW: 225 },
+  { lat: 41.062, lon: 29.048, halfW: 215 },
+  { lat: 41.076, lon: 29.056, halfW: 205 },
+  { lat: 41.084, lon: 29.064, halfW: 190 }, // Kandilli S-Bend ( widened safely for scale )
+  { lat: 41.092, lon: 29.061, halfW: 185 }, // Rumeli Hisarı / FSM
+  { lat: 41.108, lon: 29.064, halfW: 205 },
+  { lat: 41.122, lon: 29.078, halfW: 225 },
+  { lat: 41.138, lon: 29.068, halfW: 210 },
+  { lat: 41.155, lon: 29.058, halfW: 220 },
+  { lat: 41.175, lon: 29.072, halfW: 245 },
+  { lat: 41.192, lon: 29.092, halfW: 260 },
+  { lat: 41.203, lon: 29.112, halfW: 250 },
+  { lat: 41.225, lon: 29.130, halfW: 380 },
+  { lat: 41.255, lon: 29.145, halfW: 680 }
+];
+
+const splinePoints = bosphorusWaypoints.map(wp => {
+  const p = latLonToWorld(wp.lat, wp.lon);
+  return new THREE.Vector3(p.x, 0, p.z);
+});
+const channelCurve = new THREE.CatmullRomCurve3(splinePoints);
+
+// High-precision 400-sample lookup table so shore geometry & ship guidance never diverge
+const CHANNEL_SAMPLES = [];
+for (let i = 0; i <= 400; i++) {
+  const t = i / 400;
+  const pt = channelCurve.getPoint(t);
+  const tan = channelCurve.getTangent(t).normalize();
+  const fIdx = t * (bosphorusWaypoints.length - 1);
+  const i0 = Math.floor(fIdx), i1 = Math.min(bosphorusWaypoints.length - 1, i0 + 1);
+  const frac = fIdx - i0;
+  const halfW = bosphorusWaypoints[i0].halfW * (1 - frac) + bosphorusWaypoints[i1].halfW * frac;
+  CHANNEL_SAMPLES.push({ t, pt, tan, halfW });
+}
+
+function getChannelInfoAtXZ(x, z) {
+  let best = CHANNEL_SAMPLES[0], minDistSq = 1e15;
+  for (let i = 0; i < CHANNEL_SAMPLES.length; i++) {
+    const s = CHANNEL_SAMPLES[i];
+    const dSq = (s.pt.x - x) ** 2 + (s.pt.z - z) ** 2;
+    if (dSq < minDistSq) { minDistSq = dSq; best = s; }
+  }
+  const rightVec = new THREE.Vector3(-best.tan.z, 0, best.tan.x);
+  const signedCrossTrack = (x - best.pt.x) * rightVec.x + (z - best.pt.z) * rightVec.z;
+  return { centerX: best.pt.x, centerZ: best.pt.z, halfW: best.halfW, t: best.t, tan: best.tan, rightVec, signedCrossTrack };
+}
+
+function computeHullCornersWorld(centerX, centerZ, yawRad, specs) {
+  const m2u = 1 / METRE_BIRIM;
+  const a = ((specs.a || 198) + (specs.b || 47)) / 2 * m2u, b = a;      // model konumun ortasında çizilir
+  const c = (specs.c || 21) * m2u;
+  const d = (specs.d || 21) * m2u;
+  const sinY = Math.sin(yawRad);
+  const cosY = Math.cos(yawRad);
+  return [
+    { lx: -c, lz: -a },
+    { lx:  d, lz: -a },
+    { lx:  d, lz:  b },
+    { lx: -c, lz:  b }
+  ].map(lc => ({
+    x: centerX + lc.lx * cosY + lc.lz * sinY,
+    z: centerZ - lc.lx * sinY + lc.lz * cosY
+  }));
+}
+
+// ============================================================================
+// 2. THREE.JS SCENE, PHOTOREALISTIC BOSPHORUS SKY & GLSL WATER
+// ============================================================================
+const canvas = document.getElementById('glCanvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.22;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(48, 16 / 9, 1, 14000);
+
+// Matches the reference Bosphorus dusk photo: deep cobalt zenith + warm apricot-gold horizon
+const skyUniforms = {
+  sunDir: { value: new THREE.Vector3(-0.35, 0.14, -0.92).normalize() },
+  topColor: { value: new THREE.Color(0x0b254a) },
+  midColor: { value: new THREE.Color(0x1e4e8c) },
+  horizonColor: { value: new THREE.Color(0xf29f67) },
+  sunColor: { value: new THREE.Color(0xffdfa8) },
+  time: { value: 0 }
+};
+
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, uniforms: skyUniforms,
+  vertexShader: `varying vec3 vWorldPos; void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vWorldPos = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+  fragmentShader: `
+    uniform vec3 sunDir, topColor, midColor, horizonColor, sunColor; uniform float time; varying vec3 vWorldPos;
+    void main(){
+      vec3 dir = normalize(vWorldPos);
+      float h = clamp(dir.y, 0.0, 1.0);
+      vec3 sky = mix(horizonColor, midColor, smoothstep(0.0, 0.22, h));
+      sky = mix(sky, topColor, smoothstep(0.18, 0.65, h));
+      float sunAmt = max(dot(dir, sunDir), 0.0);
+      sky += sunColor * pow(sunAmt, 8.0) * 0.35;
+      gl_FragColor = vec4(sky, 1.0);
+    }
+  `
+});
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(8500, 32, 20), skyMat));
+
+const fog = new THREE.FogExp2(0x1e2c42, 0.00014);
+scene.fog = fog;
+const ambientLight = new THREE.HemisphereLight(0x9ec5e8, 0x1e293b, 0.95);
+const sunLight = new THREE.DirectionalLight(0xffdca8, 1.65);
+sunLight.position.set(-1400, 750, -3200);
+scene.add(ambientLight, sunLight);
+
+const waterUniforms = {
+  time: { value: 0 },
+  sunDir: { value: skyUniforms.sunDir.value },
+  sunColor: { value: skyUniforms.sunColor.value },
+  deepColor: { value: new THREE.Color(0x061b33) },
+  shallowColor: { value: new THREE.Color(0x103b66) },
+  skyHorizon: { value: skyUniforms.horizonColor.value },
+  shipPos: { value: new THREE.Vector3(0, 0, 1800) },
+  shipScale: { value: 1 },
+  shipHeading: { value: 0 },
+  fogColor: { value: fog.color },
+  fogDensity: { value: fog.density }
+};
+
+const waterGeo = new THREE.PlaneGeometry(5600, 8000, 180, 240);
+waterGeo.rotateX(-Math.PI / 2);
+const waterMat = new THREE.ShaderMaterial({
+  uniforms: waterUniforms,
+  vertexShader: `
+    uniform float time; varying vec3 vWorldPos;
+    void main(){
+      vec4 wp = modelMatrix * vec4(position,1.0);
+      wp.y += sin(wp.x*0.045 + wp.z*0.03 + time*1.9)*0.45 + cos(wp.x*0.09 - wp.z*0.07 + time*2.5)*0.25;
+      vWorldPos = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform float time, shipHeading, fogDensity;
+    uniform float shipScale;
+    uniform vec3 sunDir, sunColor, deepColor, shallowColor, skyHorizon, shipPos, fogColor;
+    varying vec3 vWorldPos;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+    vec3 getWaveNormal(vec2 p){
+      vec2 f1 = p*0.22 + vec2(0.0, -time*0.85);
+      vec2 f2 = p*0.55 + vec2(time*0.35, -time*1.4);
+      float h = noise(f1)*0.6 + noise(f2)*0.4;
+      float hx = noise(f1+vec2(0.15,0.0))*0.6 + noise(f2+vec2(0.15,0.0))*0.4;
+      float hz = noise(f1+vec2(0.0,0.15))*0.6 + noise(f2+vec2(0.0,0.15))*0.4;
+      return normalize(vec3((h-hx)*2.4, 1.0, (h-hz)*2.4));
+    }
+    void main(){
+      vec3 N = getWaveNormal(vWorldPos.xz);
+      vec3 V = normalize(cameraPosition - vWorldPos);
+      float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+      vec3 waterCol = mix(deepColor, shallowColor, noise(vWorldPos.xz*0.015)*0.6);
+      waterCol = mix(waterCol, skyHorizon*0.75, fresnel*0.68);
+      vec3 H = normalize(sunDir + V);
+      waterCol += sunColor * (pow(max(dot(N,H),0.0), 160.0)*2.1 + pow(max(dot(N,H),0.0), 18.0)*0.22);
+
+      // Red/Gold Bridge Reflection Shimmer on Bosphorus Water
+      float dBridge1 = abs(vWorldPos.z - 1166.0);
+      float dBridge2 = abs(vWorldPos.z - 185.0);
+      float bGlow = exp(-dBridge1*0.012) + exp(-dBridge2*0.012);
+      waterCol += vec3(0.95, 0.22, 0.15) * bGlow * (0.18 + 0.22*noise(vWorldPos.xz*0.3 + vec2(0.0, time*2.0)));
+
+      // Kelvin Bow Wake & Stern Foam
+      vec2 rel = vWorldPos.xz - shipPos.xz;
+      float s = sin(shipHeading), c = cos(shipHeading);
+      vec2 ls = vec2(rel.x*c - rel.y*s, rel.x*s + rel.y*c) / shipScale;
+      if(ls.y > -52.0 && ls.y < 320.0){
+        float dBow = ls.y + 48.0;
+        float vArm = smoothstep(7.5, 0.0, abs(abs(ls.x) - dBow*0.25)) * smoothstep(320.0, 10.0, dBow);
+        float stern = smoothstep(13.0, 0.0, abs(ls.x)) * smoothstep(260.0, 40.0, ls.y) * smoothstep(35.0, 52.0, ls.y);
+        float foam = clamp((vArm*0.85 + stern*0.95)*(0.55 + noise(vWorldPos.xz*0.65 + vec2(0.0,-time*3.0))*0.7), 0.0, 1.0);
+        waterCol = mix(waterCol, vec3(0.88, 0.94, 0.98), foam*0.78);
+      }
+      float dist = length(cameraPosition - vWorldPos);
+      waterCol = mix(waterCol, fogColor, clamp(1.0 - exp(-pow(dist*fogDensity, 2.0)), 0.0, 1.0));
+      gl_FragColor = vec4(waterCol, 1.0);
+    }
+  `
+});
+scene.add(new THREE.Mesh(waterGeo, waterMat));
+
+// ============================================================================
+// 3. PHOTOREALISTIC ISTANBUL: GLOWING HILLS, LEVENT/MASLAK SKYLINE & RED BRIDGES
+// ============================================================================
+const terrainGroup = new THREE.Group();
+scene.add(terrainGroup);
+const bridgeTrafficLights = [];
+const landmarkAnchors = [];
+
+// Procedural glowing city night/dusk window texture
+function createCityFacadeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#18202c';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let y = 6; y < 124; y += 10) {
+    for (let x = 6; x < 124; x += 10) {
+      if (Math.random() > 0.36) {
+        ctx.fillStyle = Math.random() > 0.25 ? '#fbbf24' : '#fef3c7';
+        ctx.fillRect(x, y, 5, 5);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+const cityTex = createCityFacadeTexture();
+
+// Kıyıya işaretli uzaklık (dünya birimi; kara +, deniz -). Sunucudaki gerçek harita ızgarasından,
+// ızgara yoksa şematik kanaldan.
+let kiyiIzgara = null;
+function kiyiUzaklik(x, z) {
+  if (!kiyiIzgara) { const ch = getChannelInfoAtXZ(x, z); return Math.abs(ch.signedCrossTrack) - ch.halfW; }
+  const g = kiyiIzgara, { lat, lon } = worldToLatLon(x, z);
+  const u = Math.max(0, Math.min(g.nx - 1.001, (lon - g.lon0) / g.dlon)), v = Math.max(0, Math.min(g.ny - 1.001, (lat - g.lat0) / g.dlat));
+  const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, d = g.d, n = j * g.nx + i;
+  return ((d[n] * (1 - a) + d[n + 1] * a) * (1 - b) + (d[n + g.nx] * (1 - a) + d[n + g.nx + 1] * a) * b) / 5.205;
+}
+
+// Pakette kara yüksekliği yok: yükselti kıyıdan uzaklığa göre üretilir, kıyı çizgisi (y = 0) gerçektir
+function araziYukseklik(x, z, d = kiyiUzaklik(x, z)) {
+  if (d <= 0) return Math.max(-14, d * 0.9);
+  const rihtim = Math.min(2.6, d * 1.2);
+  const dalga = 0.55 + 0.25 * Math.sin(x * 0.0075 + z * 0.0052) + 0.2 * Math.cos(x * 0.013 - z * 0.011);
+  const camlica = 75 * Math.max(0, 1 - Math.hypot(x - 145, z - 1536) / 260);
+  return rihtim + Math.max(0, Math.min(88, (d - 6) * 0.42)) * dalga + camlica * Math.min(1, d / 120);
+}
+
+function rastgele(tohum) {       // her açılışta aynı şehir
+  let s = tohum;
+  return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
+}
+
+function buildIstanbulTerrain() {
+  const geo = new THREE.PlaneGeometry(5400, 7800, 540, 780);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3), c = new THREE.Color(), rnd = rastgele(7);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), d = kiyiUzaklik(x, z), y = araziYukseklik(x, z, d);
+    pos.setY(i, y);
+    const koru = Math.sin(x * 0.018) * Math.cos(z * 0.018), kuzey = z < -1500;   // Boğaz'ın kuzeyi ormanlık
+    if (d < 0) c.setHex(0x0f172a);
+    else if (d < 5) c.setHex(0x566273);                                          // rıhtım
+    else if (koru > (kuzey ? -0.35 : 0.42)) c.setHex(0x16301f);
+    else if (!kuzey && rnd() > 0.8) c.setHex(0x8a6a3f);                          // aydınlık mahalleler
+    else c.setHex(0x232c3a);
+    colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  terrainGroup.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+
+  // Binalar yalnızca karada; kıyıya yaklaştıkça sıklaşır, cephesi denize bakar
+  const bldgMat = new THREE.MeshStandardMaterial({
+    map: cityTex, emissiveMap: cityTex, emissive: new THREE.Color(0xffb84d), emissiveIntensity: 0.72, roughness: 0.6
+  });
+  const ADET = 7000, instBldg = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bldgMat, ADET), dummy = new THREE.Object3D();
+  let idx = 0;
+  for (let deneme = 0; deneme < 400000 && idx < ADET; deneme++) {
+    const x = (rnd() - 0.5) * 3600, z = -3300 + rnd() * 6300, d = kiyiUzaklik(x, z);
+    if (d < 7 || d > 190 || rnd() > Math.exp(-d / 55)) continue;
+    if (z < -1500 && rnd() > 0.12) continue;
+    if (d > 20 && Math.sin(x * 0.018) * Math.cos(z * 0.018) > 0.42) continue;    // korular
+    const bw = 5 + rnd() * 6, bh = (d < 18 ? 4 : 5) + rnd() * (d < 18 ? 3 : 9), bd = 5 + rnd() * 6;
+    const gx = kiyiUzaklik(x + 8, z) - kiyiUzaklik(x - 8, z), gz = kiyiUzaklik(x, z + 8) - kiyiUzaklik(x, z - 8);
+    dummy.position.set(x, araziYukseklik(x, z, d) - 1.5 + bh / 2, z);
+    dummy.rotation.y = Math.atan2(gx, gz);
+    dummy.scale.set(bw, bh + 1.5, bd);
+    dummy.updateMatrix();
+    instBldg.setMatrixAt(idx++, dummy.matrix);
+  }
+  instBldg.count = idx;
+  instBldg.frustumCulled = false;
+  terrainGroup.add(instBldg);
+
+  // Levent / Maslak / Zincirlikuyu Skyscraper Skyline Silhouette (Just like the reference photo!)
+  const skylineGroup = new THREE.Group();
+  const euroHillCenter = latLonToWorld(41.075, 29.018); // Levent-Maslak ridge behind Ortaköy/FSM
+  const towerMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    map: cityTex,
+    emissiveMap: cityTex,
+    emissive: new THREE.Color(0xfbbf24),
+    emissiveIntensity: 0.85,
+    roughness: 0.4
+  });
+
+  const towers = [
+    [0, 0, 26, 155, 26], [38, -45, 22, 132, 22], [-35, 42, 24, 145, 24],
+    [70, 30, 20, 118, 20], [-65, -35, 25, 138, 25], [18, 85, 22, 125, 22],
+    [-22, -80, 20, 115, 20], [95, -20, 18, 105, 18], [-90, 15, 20, 110, 20],
+    [45, 120, 22, 128, 22], [-50, -115, 19, 108, 19], [115, 65, 21, 118, 21]
+  ];
+  towers.forEach(([dx, dz, w, h, d]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), towerMat);
+    const tx = euroHillCenter.x + dx, tz = euroHillCenter.z + dz;
+    m.position.set(tx, araziYukseklik(tx, tz) - 3 + h * 0.3, tz);
+    m.scale.y = 0.6;
+    skylineGroup.add(m);
+  });
+  terrainGroup.add(skylineGroup);
+}
+
+// Iconic Red-Illuminated Bosphorus Bridges (Matches the reference photo's iconic crimson towers & white deck lights!)
+// Konum ve kerteriz haritadaki BRIDGE alanlarından; aciklikM kuleler arası mesafe
+function createIlluminatedBridge(lat, lon, kerteriz, aciklikM, towerHeight, isYSS, label) {
+  const spanWidth = aciklikM / 5.205 / 1.04;
+  const pos = latLonToWorld(lat, lon);
+  const g = new THREE.Group();
+  g.position.set(pos.x, 0, pos.z);
+  g.rotation.y = (90 - kerteriz) * Math.PI / 180;
+  g.scale.y = 0.72;
+
+  const redTowerMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: new THREE.Color(0xef4444),
+    emissiveIntensity: 0.95,
+    roughness: 0.35
+  });
+  const deckMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: new THREE.Color(0xfef3c7),
+    emissiveIntensity: 0.45
+  });
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(spanWidth * 1.48, 3.2, 22), deckMat);
+  deck.position.y = 64;
+  g.add(deck);
+
+  for (const side of [-1, 1]) {
+    const px = side * (spanWidth * 0.52);
+    for (const pz of [-7.5, 7.5]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(5.5, towerHeight, 5.5), redTowerMat);
+      leg.position.set(px, towerHeight / 2, pz);
+      if (isYSS) leg.rotation.x = pz < 0 ? 0.06 : -0.06;
+      g.add(leg);
+    }
+    // Horizontal cross-beams on bridge towers
+    for (const beamY of [48, 108, towerHeight - 6]) {
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(5.8, 4.5, 19), redTowerMat);
+      crossBeam.position.set(px, beamY, 0);
+      g.add(crossBeam);
+    }
+
+    // Main suspension cables + vertical hangers
+    const pts = [];
+    for (let k = 0; k <= 28; k++) {
+      const u = (k / 28) * 2 - 1;
+      const cy = 67 + u * u * (towerHeight - 67);
+      pts.push(new THREE.Vector3(u * (spanWidth * 0.52), cy, side * 9));
+      if (k % 2 === 0 && Math.abs(u) < 0.95) {
+        const hanger = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(u * (spanWidth * 0.52), 65.5, side * 9),
+            new THREE.Vector3(u * (spanWidth * 0.52), cy, side * 9)
+          ]),
+          new THREE.LineBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.45 })
+        );
+        g.add(hanger);
+      }
+    }
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xfef2f2, transparent: true, opacity: 0.85 })));
+  }
+
+  // Flowing headlight & taillight traffic stream across the bridge
+  for (let c = 0; c < 22; c++) {
+    const dir = c % 2 === 0 ? 1 : -1;
+    const car = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 1.2, 1.6),
+      new THREE.MeshBasicMaterial({ color: dir > 0 ? 0xfef9c3 : 0xf87171 })
+    );
+    car.position.set((Math.random() - 0.5) * spanWidth * 1.35, 66.2, dir > 0 ? -4.5 : 4.5);
+    g.add(car);
+    bridgeTrafficLights.push({ mesh: car, dir, limit: spanWidth * 0.7 });
+  }
+
+  scene.add(g);
+  landmarkAnchors.push({ pos: new THREE.Vector3(pos.x, 70, pos.z), label });
+}
+
+// Haliç'teki alçak köprüler
+function createLowBridge(lat, lon, kerteriz, boyM) {
+  const p = latLonToWorld(lat, lon);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(boyM / 5.205, 1.6, 5), new THREE.MeshStandardMaterial({ color: 0x475569, emissive: 0xfef3c7, emissiveIntensity: 0.25 }));
+  m.position.set(p.x, 4.5, p.z);
+  m.rotation.y = (90 - kerteriz) * Math.PI / 180;
+  scene.add(m);
+}
+
+function buildLandmarks() {
+  const warmStone = new THREE.MeshStandardMaterial({ color: 0xf5ebd6, emissive: 0xd97706, emissiveIntensity: 0.35, roughness: 0.6 });
+  const dome = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 });
+
+  // Maiden's Tower
+  const kt = latLonToWorld(41.0211, 29.0041);
+  const ktg = new THREE.Group();
+  const b1 = new THREE.Mesh(new THREE.BoxGeometry(14, 10, 14), warmStone); b1.position.y = 6;
+  const t1 = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.2, 16, 10), warmStone); t1.position.y = 18;
+  ktg.add(b1, t1); ktg.scale.setScalar(0.6); ktg.position.set(kt.x, 0, kt.z); scene.add(ktg);
+  landmarkAnchors.push({ pos: new THREE.Vector3(kt.x, 34, kt.z), label: "🏛️ Kız Kulesi" });
+
+  // Ortaköy Mosque
+  const om = latLonToWorld(41.0472, 29.0268);
+  const omg = new THREE.Group();
+  const ob = new THREE.Mesh(new THREE.BoxGeometry(14, 12, 14), warmStone); ob.position.y = 6;
+  const od = new THREE.Mesh(new THREE.SphereGeometry(6.5, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2), dome); od.position.y = 12;
+  omg.add(ob, od); omg.scale.setScalar(0.7); omg.position.set(om.x, 2, om.z); scene.add(omg);
+  landmarkAnchors.push({ pos: new THREE.Vector3(om.x, 36, om.z), label: "🕌 Ortaköy Camii" });
+
+  // Rumeli Hisarı
+  const rh = latLonToWorld(41.0848, 29.0565);
+  const rhg = new THREE.Group();
+  for (const [dx, dz, h] of [[-12, -10, 32], [10, -8, 28], [0, 14, 34]]) {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(5, 6, h, 10), new THREE.MeshStandardMaterial({ color: 0xa89984, emissive: 0x78350f, emissiveIntensity: 0.25 }));
+    t.position.set(dx, h / 2, dz); rhg.add(t);
+  }
+  rhg.position.set(rh.x, araziYukseklik(rh.x, rh.z) - 2, rh.z); scene.add(rhg);
+  landmarkAnchors.push({ pos: new THREE.Vector3(rh.x, 52, rh.z), label: "🏰 Rumeli Hisarı" });
+
+  createIlluminatedBridge(41.04559, 29.03427, 141.7, 1074, 165, false, "🌉 15 Temmuz Şehitler Köprüsü");
+  createIlluminatedBridge(41.09132, 29.06153, 86.6, 1090, 160, false, "🌉 Fatih Sultan Mehmet Köprüsü");
+  createIlluminatedBridge(41.20310, 29.11170, 121.1, 1408, 235, true, "🌉 Yavuz Sultan Selim Köprüsü");
+  createLowBridge(41.01990, 28.97320, 28.3, 470);    // Galata
+  createLowBridge(41.02408, 28.96492, 58.5, 456);    // Atatürk
+  createLowBridge(41.02245, 28.96642, 35.8, 448);    // Haliç metro
+}
+
+async function loadCoast() {
+  try {
+    const res = await fetch(`./api/kiyi`);
+    if (!res.ok) throw new Error(`API ${res.status}`);
+    const g = await res.json();
+    g.d = new Int16Array(Uint8Array.from(atob(g.uzaklik_m), ch => ch.charCodeAt(0)).buffer);
+    kiyiIzgara = g;
+  } catch (e) {
+    addLog(`Gerçek kıyı verisi alınamadı (${e.message}); 3D'de şematik kıyı gösteriliyor.`, 'warn');
+  }
+  buildIstanbulTerrain();
+  buildLandmarks();
+}
+loadCoast();
+
+// ============================================================================
+// 4. HIGH-DETAIL REALISTIC VLCC / AFRAMAX CRUDE OIL TANKER 3D MODEL
+// ============================================================================
+function createRealisticTankerMesh(hullHex, scaleLen) {
+  const g = new THREE.Group();
+  const s = scaleLen / 96;
+
+  const antiFoulingMat = new THREE.MeshStandardMaterial({ color: 0x881313, roughness: 0.55 });
+  const hullMat = new THREE.MeshStandardMaterial({ color: hullHex, metalness: 0.35, roughness: 0.45 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.72 });
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.3 });
+  const whiteSuperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x38bdf8, emissiveIntensity: 0.55, roughness: 0.15 });
+
+  // 1. Lower Red Anti-Fouling Hull + Plimsoll Waterline Boot-top
+  const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(15.2 * s, 3.6 * s, 88 * s), antiFoulingMat);
+  lowerHull.position.y = 0.6 * s;
+  const whiteBoot = new THREE.Mesh(new THREE.BoxGeometry(15.4 * s, 0.7 * s, 89 * s), whiteSuperMat);
+  whiteBoot.position.y = 2.6 * s;
+
+  // 2. Main Dark Steel Freeboard Hull
+  const mainHull = new THREE.Mesh(new THREE.BoxGeometry(15.6 * s, 5.2 * s, 90 * s), hullMat);
+  mainHull.position.y = 5.4 * s;
+
+  // 3. Sculpted Raked Bow + Bulbous Bow + Forecastle Deck
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(11.0 * s, 22 * s, 4), hullMat);
+  bow.rotation.x = -Math.PI / 2; bow.rotation.y = Math.PI / 4; bow.scale.set(1, 1, 0.55);
+  bow.position.set(0, 5.4 * s, -52.5 * s);
+
+  const bulbousBow = new THREE.Mesh(new THREE.SphereGeometry(2.6 * s, 12, 10), antiFoulingMat);
+  bulbousBow.scale.set(0.85, 0.85, 2.2);
+  bulbousBow.position.set(0, 0.4 * s, -59 * s);
+
+  // Foremast & Anchor Windlasses
+  const foremast = new THREE.Mesh(new THREE.CylinderGeometry(0.35 * s, 0.55 * s, 14 * s, 8), whiteSuperMat);
+  foremast.position.set(0, 14 * s, -50 * s);
+  const mastLight = new THREE.Mesh(new THREE.SphereGeometry(0.6 * s, 8, 8), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+  mastLight.position.set(0, 21.2 * s, -50 * s);
+
+  // 4. Main Deck + Catwalk + Longitudinal Cargo Pipelines & Midship Manifold Crane
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(14.8 * s, 0.5 * s, 88 * s), deckMat);
+  deck.position.y = 8.1 * s;
+
+  const catwalk = new THREE.Mesh(new THREE.BoxGeometry(1.6 * s, 0.8 * s, 72 * s), pipeMat);
+  catwalk.position.set(0, 9.2 * s, -8 * s);
+
+  for (const px of [-3.6, -2.2, 2.2, 3.6]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.38 * s, 0.38 * s, 74 * s, 8), pipeMat);
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(px * s, 8.7 * s, -7 * s);
+    g.add(pipe);
+  }
+
+  // Midship Hose-Handling Crane & Manifold
+  const cranePedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.1 * s, 1.3 * s, 8 * s, 10), pipeMat);
+  cranePedestal.position.set(0, 12 * s, -4 * s);
+  const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(0.9 * s, 0.9 * s, 18 * s), new THREE.MeshStandardMaterial({ color: 0xf59e0b }));
+  craneBoom.rotation.x = 0.35;
+  craneBoom.position.set(0, 17 * s, -11 * s);
+
+  // 5. 5-Tier Aft Superstructure, Bridge Wings, Illuminated Bridge Windows & Radar Mast
+  const tier1 = new THREE.Mesh(new THREE.BoxGeometry(13.4 * s, 4.5 * s, 14 * s), whiteSuperMat); tier1.position.set(0, 10.4 * s, 32 * s);
+  const tier2 = new THREE.Mesh(new THREE.BoxGeometry(12.2 * s, 4.0 * s, 12 * s), whiteSuperMat); tier2.position.set(0, 14.6 * s, 32.5 * s);
+  const tier3 = new THREE.Mesh(new THREE.BoxGeometry(11.0 * s, 3.8 * s, 10.5 * s), whiteSuperMat); tier3.position.set(0, 18.5 * s, 33 * s);
+
+  // Wide Navigation Bridge + Port/Starboard Bridge Wings
+  const bridgeHouse = new THREE.Mesh(new THREE.BoxGeometry(11.4 * s, 3.4 * s, 7.5 * s), whiteSuperMat);
+  bridgeHouse.position.set(0, 22.0 * s, 31.5 * s);
+  const bridgeWings = new THREE.Mesh(new THREE.BoxGeometry(18.5 * s, 1.2 * s, 3.2 * s), whiteSuperMat);
+  bridgeWings.position.set(0, 21.2 * s, 30.2 * s);
+  const bridgeWindows = new THREE.Mesh(new THREE.BoxGeometry(11.6 * s, 1.3 * s, 7.7 * s), glassMat);
+  bridgeWindows.position.set(0, 22.3 * s, 31.4 * s);
+
+  // Radar Mast & Rotating Scanner
+  const radarMast = new THREE.Mesh(new THREE.BoxGeometry(1.4 * s, 7 * s, 1.4 * s), whiteSuperMat);
+  radarMast.position.set(0, 27 * s, 32 * s);
+  const radarScanner = new THREE.Mesh(new THREE.BoxGeometry(4.5 * s, 0.5 * s, 0.7 * s), pipeMat);
+  radarScanner.position.set(0, 30.6 * s, 32 * s);
+
+  // Funnel with Exhaust Stack & Navigation Lights (Red Port / Green Starboard)
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(2.1 * s, 2.9 * s, 8.5 * s, 12), new THREE.MeshStandardMaterial({ color: 0xb91c1c }));
+  funnel.position.set(0, 23.5 * s, 39 * s);
+  const funnelCap = new THREE.Mesh(new THREE.CylinderGeometry(2.15 * s, 2.15 * s, 1.4 * s, 12), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+  funnelCap.position.set(0, 28.0 * s, 39 * s);
+
+  const portLight = new THREE.Mesh(new THREE.SphereGeometry(0.55 * s, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  portLight.position.set(-9.2 * s, 22.2 * s, 30.2 * s);
+  const stbdLight = new THREE.Mesh(new THREE.SphereGeometry(0.55 * s, 8, 8), new THREE.MeshBasicMaterial({ color: 0x10b981 }));
+  stbdLight.position.set(9.2 * s, 22.2 * s, 30.2 * s);
+
+  // Free-fall Lifeboat at Stern
+  const lifeboat = new THREE.Mesh(new THREE.BoxGeometry(2.6 * s, 2.2 * s, 6.5 * s), new THREE.MeshStandardMaterial({ color: 0xf97316 }));
+  lifeboat.rotation.x = 0.45;
+  lifeboat.position.set(0, 12 * s, 43.5 * s);
+
+  g.add(
+    lowerHull, whiteBoot, mainHull, bow, bulbousBow, foremast, mastLight,
+    deck, catwalk, cranePedestal, craneBoom,
+    tier1, tier2, tier3, bridgeHouse, bridgeWings, bridgeWindows,
+    radarMast, radarScanner, funnel, funnelCap, portLight, stbdLight, lifeboat
+  );
+  g.userData.radarScanner = radarScanner;
+  return g;
+}
+
+function createIstanbulVapurMesh() {
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(6.5, 3.2, 28), new THREE.MeshStandardMaterial({ color: 0xf8fafc })); hull.position.y = 1.6;
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.8, 20), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfef3c7, emissiveIntensity: 0.35 })); cabin.position.y = 4.4;
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 4.2, 10), new THREE.MeshStandardMaterial({ color: 0xfacc15 })); funnel.position.set(0, 7.2, 1);
+  g.add(hull, cabin, funnel);
+  return g;
+}
+
+// Trafikteki bütün gemiler bu iki modelin geometri ve malzemesini paylaşır. Her gemi için ayrı model
+// yüklenmez; art arda açılan senaryolarda ekran kartı belleği dolmaz.
+const trafikModeli = { tanker: createRealisticTankerMesh(0x1e293b, 96), vapur: createIstanbulVapurMesh() };
+delete trafikModeli.tanker.userData.radarScanner;
+function trafikGemisi(boy, birim) {
+  const tur = boy >= 100 ? 'tanker' : 'vapur', mesh = trafikModeli[tur].clone();
+  mesh.scale.setScalar(birim / (tur === 'tanker' ? 96 : 28));
+  return mesh;
+}
+
+const ownshipMesh = createRealisticTankerMesh(0x0f172a, 96);
+scene.add(ownshipMesh);
+
+const obbLineGeo = new THREE.BufferGeometry();
+obbLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(5 * 3), 3));
+const obbSafetyLine = new THREE.Line(obbLineGeo, new THREE.LineBasicMaterial({ color: 0x34d399 }));
+scene.add(obbSafetyLine);
+
+const refTrackLine = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85 }));
+scene.add(refTrackLine);
+const ownTrackLine = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.85 }));
+scene.add(ownTrackLine);
+
+const mcLines = [];
+for (let k = 0; k < 20; k++) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12 * 3), 3));
+  const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: k === 10 ? 0x34d399 : 0x38bdf8, transparent: true, opacity: k === 10 ? 0.9 : 0.25 }));
+  scene.add(l);
+  mcLines.push(l);
+}
+
+// ============================================================================
+// 5. VISUAL PURE-PURSUIT DEMO (NO BATHYMETRIC SAFETY GUARANTEE)
+// ============================================================================
+let simState = {
+  x: 0,
+  z: 0,
+  yaw: 0, // radians, 0 = North (-Z)
+  speedKnots: 10.4,
+  currentKnots: 2.8,
+  anomalyMode: 'normal',
+  specs: { length_m: 245, beam_m: 42, draft_m: 14.2, a: 198, b: 47, c: 21, d: 21 },
+  refWorldPoints: [],
+  ownWorldPoints: [],
+  shoreClearanceUnits: 312
+};
+
+let isPaused = false;
+let simSpeed = 10;
+let simElapsedSeconds = 0;
+const blackBoxEvents = [];
+let currentDatasetSummary = { source: "Henüz AIS verisi yüklenmedi." };
+
+function placeShipAtProgress(tVal) {
+  const clampedT = Math.max(0.02, Math.min(0.95, tVal));
+  const pt = channelCurve.getPoint(clampedT);
+  const tan = channelCurve.getTangent(clampedT).normalize();
+  const right = new THREE.Vector3(-tan.z, 0, tan.x);
+  const ch = getChannelInfoAtXZ(pt.x, pt.z);
+  const laneOffset = Math.min(48, ch.halfW * 0.26); // Safely inside TSS Northbound lane
+  simState.x = pt.x + right.x * laneOffset;
+  simState.z = pt.z + right.z * laneOffset;
+  simState.yaw = Math.atan2(-tan.x, -tan.z);
+}
+placeShipAtProgress(0.04);
+
+let trafficVessels = [];
+function initDefaultTraffic() {
+  trafficVessels.forEach(v => scene.remove(v.mesh));
+  trafficVessels = [];
+  const presets = [
+    { id: "MT KARADENİZ STAR", t: 0.22, laneFrac: -0.32, dir: -1, sog: 11.8, isVapur: false },
+    { id: "MT ANADOLU SPIRIT", t: 0.44, laneFrac: -0.32, dir: -1, sog: 12.2, isVapur: false },
+    { id: "MV BOSPHORUS EXPRESS", t: 0.68, laneFrac: -0.34, dir: -1, sog: 10.5, isVapur: false },
+    { id: "ŞH MODA VAPURU", t: 0.09, laneFrac: 0, dir: 1, sog: 13.0, isVapur: true, crossPhase: 0.2 },
+    { id: "ŞH BEŞİKTAŞ-ÜSKÜDAR", t: 0.21, laneFrac: 0, dir: -1, sog: 12.5, isVapur: true, crossPhase: 1.8 },
+    { id: "ŞH EMİRGAN-KANLICA", t: 0.52, laneFrac: 0, dir: 1, sog: 11.5, isVapur: true, crossPhase: 3.1 }
+  ];
+  presets.forEach(p => {
+    const mesh = p.isVapur ? createIstanbulVapurMesh() : createRealisticTankerMesh(0x1e293b, 82);
+    scene.add(mesh);
+    trafficVessels.push({ ...p, mesh, x: 0, z: 0, visualCenterGap: 0.8, visualHullGap: 0.8, isRogue: false, isSpoofed: false });
+  });
+}
+initDefaultTraffic();
+
+function addLog(msg, level = 'good') {
+  blackBoxEvents.unshift({ timestamp_utc: new Date().toISOString(), level, message: msg });
+  if (blackBoxEvents.length > 500) blackBoxEvents.pop();
+  const box = document.getElementById('aiLogs');
+  const el = document.createElement('div');
+  el.className = `log-entry ${level}`;
+  el.innerHTML = `<b>[${new Date().toTimeString().slice(0, 8)}]</b> ${msg}`;
+  box.prepend(el);
+  if (box.children.length > 25) box.removeChild(box.lastChild);
+}
+
+function summarizeAISPayload(label, payload) {
+  const vessels = Array.isArray(payload.vessels) ? payload.vessels : [];
+  let positions = vessels.flatMap(v => Array.isArray(v.positions) ? v.positions : []);
+  if (!positions.length && Array.isArray(payload.gercek_iz)) {
+    positions = payload.gercek_iz.concat(Array.isArray(payload.trafik) ? payload.trafik : []);
+  }
+  const validRange = (value, min, max) => value !== null && value !== undefined && value !== ''
+    && Number.isFinite(Number(value)) && Number(value) >= min && Number(value) < max;
+  const quality = { invalidCoordinates: 0, invalidSog: 0, invalidCog: 0, unavailableHeading: 0, unavailableRot: 0 };
+  for (const p of positions) {
+    if (!validRange(p.lat, -90, 90) || !validRange(p.lon, -180, 180)) quality.invalidCoordinates++;
+    if (!validRange(p.sog, 0, 102.2)) quality.invalidSog++;
+    if (!validRange(p.cog, 0, 360)) quality.invalidCog++;
+    if (!validRange(p.heading, 0, 360) || Number(p.heading) === 511) quality.unavailableHeading++;
+    if (!validRange(p.rot_raw, -127, 128) || Number(p.rot_raw) === -128) quality.unavailableRot++;
+  }
+  currentDatasetSummary = {
+    source: label,
+    date: payload.date || payload.senaryo_id || "bilinmiyor",
+    vessel_count: vessels.length || (payload.gemi ? 1 : 0),
+    position_count: positions.length,
+    quality_checks: quality,
+    note: "Sayım amaçlı alan kontrolüdür; bu panel veriyi onarmaz ve doğruluk garantisi vermez."
+  };
+  const modal = document.getElementById('schemaModal');
+  if (modal && !modal.classList.contains('hidden')) {
+    document.getElementById('schemaSummary').textContent = JSON.stringify(currentDatasetSummary, null, 2);
+  }
+}
+
+const API = '.';
+let serverAnomalies = [];
+async function checkBackendAndLoad() {
+  try {
+    const list = await (await fetch(`${API}/api/scenarios`)).json();
+    const select = document.getElementById('scenarioSelect');
+    for (const id of list.scenarios) select.add(new Option(id, id));
+    const kaldigi = JSON.parse(sessionStorage.getItem('kaldigi') || 'null');       // grafik bağlantısı kopup sayfa yenilendiyse
+    sessionStorage.removeItem('kaldigi');
+    if (kaldigi && !scenario) {
+      if (list.scenarios.includes(kaldigi.id)) await loadScenario(kaldigi.id);
+      else await aisGecisOynat(kaldigi.id, kaldigi.olay ? 'anomali' : 'ais');
+      if (scenario && scenario.id === kaldigi.id) scenario.T = kaldigi.T;
+    }
+    if (list.scenarios.length && !scenario) await loadScenario(list.scenarios[0]);
+    pollCatalog();
+  } catch (e) {
+    setVeriRozeti('SUNUCU YOK · DEMO', false);
+    addLog(`Sunucuya ulaşılamadı (${e.message}). python bogaz_ai_server.py ile başlatın.`, "crit");
+  }
+}
+
+// Anomali taraması arka planda sürer; senaryolar onu beklemez
+async function pollCatalog() {
+  const st = await (await fetch(`${API}/api/status`)).json();
+  document.getElementById('backendStatus').innerText = "SUNUCU BAĞLI";
+  document.getElementById('backendStatus').style.color = "#34d399";
+  if (st.anomaly_count) loadServerAnomalies();
+  if (!st.scan_done) setTimeout(() => pollCatalog().catch(() => {}), 5000);
+}
+
+async function loadServerAnomalies() {
+  try {
+    const res = await fetch(`${API}/api/anomalies`);
+    if (!res.ok) throw new Error(`API ${res.status}`);
+    const data = await res.json();
+    serverAnomalies = data.anomalies || [];
+    if (serverAnomalies.length > 0) {
+      const list = document.getElementById('anomalyCatalogList');
+      list.innerHTML = serverAnomalies.map((a, idx) => `
+        <div class="anom-item" onclick="replayServerAnomaly(${idx})">
+          <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;color:${a.severity === 'KRİTİK' ? '#fca5a5' : '#fcd34d'};">
+            <span>${a.anomaly_id} • ${{ AIS_GAP: 'AIS BOŞLUĞU', AIS_SPOOF_JUMP: 'KONUM SIÇRAMASI', SPEED_MISMATCH: 'HIZ TUTARSIZLIĞI' }[a.type] || a.type}</span><span>${a.date}</span>
+          </div>
+          <div style="font-size:9.5px;color:#cbd5e1;margin-top:2px;">${gemiTuru(a.ship_type)} ${a.track_id} • ${a.title}</div>
+        </div>
+      `).join('');
+    }
+  } catch (error) {
+    addLog(`AIS anomali kataloğu alınamadı: ${error.message}`, "warn");
+  }
+}
+
+async function replayServerAnomaly(idx) {
+  const a = serverAnomalies[idx];
+  if (!a) return;
+  await aisGecisOynat(a.anomaly_id, 'anomali');
+  if (scenario && scenario.id === a.anomaly_id) addLog(`🔍 ${a.anomaly_id} · ${gemiTuru(a.ship_type)} ${a.track_id}: ${a.title}. Olay 8 dk sonra.`, 'warn');
+}
+
+// ---- Grafikler: senaryonun tamamı bir kez hesaplanır, imleç simülasyon zamanını gösterir ----
+const G_RENK = { gercek: '#efefef', kaptan: '#338ced', taban: '#e76624', ikinci: '#00a888', sinir: '#eb6263', soluk: '#9c9c9c', izgara: '#26334a' };
+let eksenDuz = null;
+fetch(`${API}/api/eksen`).then(r => r.json()).then(nokta => {
+  const k = Math.cos(41.1 * DEG) * DEG * R_DUNYA, m = DEG * R_DUNYA, P = nokta.map(([la, lo]) => [(lo - 29) * k, (la - 41) * m]);
+  let s = 0;
+  eksenDuz = P.slice(1).map((b, i) => { const a = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), seg = { a, dx: (b[0] - a[0]) / L, dy: (b[1] - a[1]) / L, L, s }; s += L; return seg; });
+}).catch(() => {});
+
+// Eksen boyunca mesafe s (m), yanal sapma e (m, sağ +) ve eksen yönü (derece)
+function eksenKonumu(lat, lon) {
+  const x = (lon - 29) * Math.cos(41.1 * DEG) * DEG * R_DUNYA, y = (lat - 41) * DEG * R_DUNYA;
+  let iyi = null;
+  for (const g of eksenDuz) {
+    const t = Math.max(0, Math.min(g.L, (x - g.a[0]) * g.dx + (y - g.a[1]) * g.dy)), px = x - g.a[0] - t * g.dx, py = y - g.a[1] - t * g.dy, d = px * px + py * py;
+    if (!iyi || d < iyi.d) iyi = { d, s: g.s + t, e: Math.sign((x - g.a[0]) * g.dy - (y - g.a[1]) * g.dx) * Math.sqrt(d), yon: Math.atan2(g.dx, g.dy) / DEG };
+  }
+  return iyi;
+}
+
+// Yarışmanın örnek kaptanı: 9,1 kn, eksene arctan(e / 300 m) ile döner, trafiğe bakmaz
+function tabanIzi(bas, son) {
+  let [ts, lat, lon, sog, cog] = bas; const iz = [[ts, lat, lon, sog, cog]];
+  while (lat < 41.22 && ts < son + 3600) {
+    const k = eksenKonumu(lat, lon), fark = ((k.yon - Math.atan(k.e / 300) / DEG - cog + 540) % 360 + 360) % 360 - 180;
+    cog = (cog + Math.max(-14.9, Math.min(14.9, fark)) + 360) % 360; sog += Math.max(-0.8, Math.min(0.8, 9.1 - sog));
+    [lat, lon] = ilerletJS(lat, lon, cog, sog, 30); ts += 30; iz.push([ts, lat, lon, sog, cog]);
+  }
+  return iz;
+}
+
+function grafikVerisi() {
+  if (scenario.grafik) return scenario.grafik;
+  const iz = scenario.iz, t0 = iz[0][0], son = iz[iz.length - 1][0], ck = scenario.cpa_kontrol || { kayit_yasi_max_sn: 180, yaricap_nm: 2 };
+  const g = { t: [], cpa: [], tcpa: [], mesafe: [], risk: [], sayi: [], ad: [] };
+  for (let T = t0; T <= son; T += Math.max(30, Math.ceil((son - t0) / 250 / 30) * 30)) {
+    const h = cpaHesapla(izDurumu(iz, T), T, scenario.trafik, ck.kayit_yasi_max_sn, ck.yaricap_nm).filter(x => x.icinde);
+    // çizilen gemi: o anda en riskli olan (yalnızca yaklaşanlar)
+    const r = h.filter(x => x.tcpa > 0).reduce((a, x) => (!a || x.risk.skor > a.risk.skor ? x : a), null);
+    g.t.push((T - t0) / 60); g.cpa.push(r ? r.cpa : null); g.tcpa.push(r ? r.tcpa / 60 : null); g.risk.push(r ? r.risk.skor : 0); g.ad.push(r ? r.v.id : null);
+    g.mesafe.push(h.length ? Math.min(...h.map(x => x.mesafe)) : null); g.sayi.push(h.length);
+  }
+  return scenario.grafik = g;
+}
+
+// Ortak çizici. seri: [{ad, renk, x, y, kesik}]
+function cizgiGrafik(id, { baslik, seri, imlec, xAd, yMin, yMax, esik, xAralik, mini }) {
+  const cv = document.getElementById(id), w = cv.clientWidth, h = cv.clientHeight, o = window.devicePixelRatio || 1;
+  if (!w) return;
+  if (cv.width !== Math.round(w * o) || cv.height !== Math.round(h * o)) { cv.width = Math.round(w * o); cv.height = Math.round(h * o); }
+  const c = cv.getContext('2d', { willReadFrequently: true }); c.setTransform(o, 0, 0, o, 0, 0); c.clearRect(0, 0, w, h);
+  const sol = mini ? 30 : 46, sag = 10, ust = mini ? 15 : 46, alt = mini ? 4 : 34, dolu = seri.flatMap(s => s.y.filter(v => v != null));
+  if (!dolu.length) return;
+  const x0 = xAralik ? xAralik[0] : Math.min(...seri.map(s => s.x[0])), x1 = xAralik ? xAralik[1] : Math.max(...seri.map(s => s.x[s.x.length - 1]));
+  let y0 = yMin ?? Math.min(...dolu), y1 = yMax ?? Math.max(...dolu);
+  if (yMax == null) y1 += (y1 - y0) * 0.06 || 1;
+  if (yMin == null) y0 -= (y1 - y0) * 0.06;
+  const X = v => sol + (v - x0) / (x1 - x0) * (w - sol - sag), Y = v => ust + (1 - (v - y0) / (y1 - y0)) * (h - ust - alt);
+  const adim = a => { const u = 10 ** Math.floor(Math.log10(a)), k = a / u; return (k < 1.5 ? 1 : k < 3.5 ? 2 : k < 7.5 ? 5 : 10) * u; };
+  c.font = `${mini ? 9 : 11}px Inter, sans-serif`; c.lineWidth = 1; c.textBaseline = 'middle';
+  const dy = adim((y1 - y0) / (mini ? 2 : 4));
+  for (let v = Math.ceil(y0 / dy) * dy; v <= y1 + 1e-9; v += dy) {
+    c.strokeStyle = G_RENK.izgara; c.beginPath(); c.moveTo(sol, Y(v)); c.lineTo(w - sag, Y(v)); c.stroke();
+    c.fillStyle = G_RENK.soluk; c.textAlign = 'right'; c.fillText(String(+v.toFixed(2)), sol - 5, Y(v));
+  }
+  if (!mini) {
+    const dx = adim((x1 - x0) / 7); c.textAlign = 'center';
+    for (let v = Math.ceil(x0 / dx) * dx; v <= x1; v += dx) c.fillText(String(+v.toFixed(1)), X(v), h - alt + 11);
+    c.fillText(xAd, (sol + w - sag) / 2, h - 9);
+  }
+  c.save(); c.beginPath(); c.rect(sol, ust - 2, w - sol - sag, h - ust - alt + 4); c.clip();
+  if (esik != null) { c.strokeStyle = G_RENK.sinir; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(sol, Y(esik)); c.lineTo(w - sag, Y(esik)); c.stroke(); c.setLineDash([]); }
+  for (const s of seri) {
+    c.strokeStyle = s.renk; c.lineWidth = mini ? 1.6 : 2; c.lineJoin = 'round'; c.setLineDash(s.kesik ? [7, 5] : []); c.beginPath();
+    let acik = false;
+    s.y.forEach((v, i) => { if (v == null) { acik = false; return; } c[acik ? 'lineTo' : 'moveTo'](X(s.x[i]), Y(v)); acik = true; });
+    c.stroke();
+  }
+  c.setLineDash([]); c.restore();
+  const cizgi = (v, renk) => { c.strokeStyle = renk; c.lineWidth = 1; c.beginPath(); c.moveTo(X(v), ust); c.lineTo(X(v), h - alt); c.stroke(); };
+  if (imlec != null && imlec >= x0 && imlec <= x1) cizgi(imlec, '#fbbf24');
+  c.textAlign = 'left'; c.fillStyle = '#e2e8f0'; c.font = `${mini ? '600 9' : '600 12.5'}px Inter, sans-serif`; c.fillText(baslik, mini ? 2 : 12, mini ? 6 : 14);
+  if (!mini) {
+    let lx = 12; c.font = '11px Inter, sans-serif';
+    if (seri.length > 1) for (const s of seri) { c.strokeStyle = s.renk; c.lineWidth = 2.5; c.setLineDash(s.kesik ? [5, 3] : []); c.beginPath(); c.moveTo(lx, 32); c.lineTo(lx + 18, 32); c.stroke(); c.setLineDash([]); c.fillStyle = '#cbd5e1'; c.fillText(s.ad, lx + 23, 32); lx += 36 + c.measureText(s.ad).width; }
+    const f = cv.fare;
+    if (f != null && f >= sol && f <= w - sag) {
+      const v = x0 + (f - sol) / (w - sol - sag) * (x1 - x0); cizgi(v, '#64748b');
+      const met = [`${xAd.split(' ').pop()} ${v.toFixed(1)}`, ...seri.map(s => { let i = 0; while (i < s.x.length - 1 && s.x[i + 1] <= v) i++; return `${s.ad}: ${s.y[i] == null ? '—' : +s.y[i].toFixed(2)}`; })];
+      const gen = Math.max(...met.map(m => c.measureText(m).width)) + 16, bx = f + gen + 14 > w ? f - gen - 10 : f + 10;
+      c.fillStyle = 'rgba(2,6,23,0.94)'; c.strokeStyle = '#475569'; c.beginPath(); c.rect(bx, ust + 4, gen, met.length * 16 + 8); c.fill(); c.stroke();
+      c.fillStyle = '#e2e8f0'; met.forEach((m, i) => c.fillText(m, bx + 8, ust + 16 + i * 16));
+    }
+  }
+}
+document.querySelectorAll('#grafikCanli canvas').forEach(cv => {
+  cv.addEventListener('mousemove', e => { cv.fare = e.offsetX; canliGrafikler(); });
+  cv.addEventListener('mouseleave', () => { cv.fare = null; canliGrafikler(); });
+});
+
+function canliGrafikler() {
+  if (!scenario) return;
+  const g = grafikVerisi(), dk = (scenario.T - scenario.iz[0][0]) / 60;
+  if (eksenDuz && !g.seri) {
+    const cevir = iz => { let enS = -1; const s = [], e = [], v = []; for (const p of iz) { const k = eksenKonumu(p[1], p[2]); if (k.s > enS) { enS = k.s; s.push(k.s / 1000); e.push(k.e); v.push(p[3] ?? null); } } return { s, e, v }; };
+    const ayniIz = scenario.id.startsWith('final') || scenario.demo || !scenario.gercek_iz.length || !!scenario.baslik;
+    g.seri = [[ayniIz && scenario.baslik && !scenario.demo ? 'Gerçek AIS izi' : 'Yapay kaptan', G_RENK.kaptan, cevir(scenario.iz)], ['Baseline', G_RENK.taban, cevir(tabanIzi(scenario.iz[0], scenario.iz[scenario.iz.length - 1][0])), true]];
+    if (!ayniIz) g.seri.unshift(['Gerçek tanker', G_RENK.gercek, cevir(scenario.gercek_iz)]);
+  }
+  if (g.seri) {
+    const km = eksenKonumu(scenario.own.lat, scenario.own.lon).s / 1000, yap = k => g.seri.filter(([, , d]) => d[k].some(v => v != null)).map(([ad, renk, d, kesik]) => ({ ad, renk, x: d.s, y: d[k], kesik }));
+    cizgiGrafik('gYanal', { baslik: 'Eksenden yanal sapma e (m, sağ +)', seri: yap('e'), imlec: km, xAd: 'Eksen boyunca s (km)' });
+    cizgiGrafik('gHiz', { baslik: 'Hız (kn)', seri: yap('v'), imlec: km, xAd: 'Eksen boyunca s (km)' });
+  }
+  const tek = (ad, renk, y) => [{ ad, renk, x: g.t, y }], x = 'Geçen süre (dk)';
+  cizgiGrafik('gCpa', { baslik: 'CPA ve en yakın gemi mesafesi (nm) · kesik kırmızı çizgi 50 m', seri: [...tek('En riskli geminin CPA değeri', G_RENK.kaptan, g.cpa), ...tek('En yakın geminin mesafesi', G_RENK.ikinci, g.mesafe)], imlec: dk, xAd: x, yMin: 0, esik: ALARM_NM });
+  cizgiGrafik('gTcpa', { baslik: 'En riskli gemiye TCPA (dk)', seri: tek('TCPA', G_RENK.kaptan, g.tcpa), imlec: dk, xAd: x, yMin: 0, yMax: 15 });
+  cizgiGrafik('gRisk', { baslik: 'En yüksek risk skoru (0-100)', seri: tek('Risk', G_RENK.kaptan, g.risk), imlec: dk, xAd: x, yMin: 0, yMax: 100 });
+  cizgiGrafik('gSayi', { baslik: '2 nm içindeki gemi sayısı', seri: tek('Gemi', G_RENK.kaptan, g.sayi), imlec: dk, xAd: x, yMin: 0 });
+}
+
+function miniGrafikler() {
+  const g = grafikVerisi(), dk = (scenario.T - scenario.iz[0][0]) / 60, xAralik = [Math.max(0, dk - 15), Math.max(15, dk)];
+  const gecmis = y => y.map((v, i) => (g.t[i] <= dk ? v : null));          // yalnızca yaşanan an; gelecek çizilmez
+  const i = g.t.filter(v => v <= dk).length - 1;
+  document.getElementById('miniAd').textContent = g.ad[i] != null ? `gemi ${g.ad[i]}` : '';
+  cizgiGrafik('miniCpa', { mini: true, baslik: 'CPA (mavi) · en yakın mesafe (yeşil), nm · son 15 dk', seri: [{ renk: G_RENK.kaptan, x: g.t, y: gecmis(g.cpa) }, { renk: G_RENK.ikinci, x: g.t, y: gecmis(g.mesafe) }], xAralik, yMin: 0, yMax: 0.5, esik: ALARM_NM });
+  cizgiGrafik('miniTcpa', { mini: true, baslik: 'TCPA, dk', seri: [{ renk: G_RENK.kaptan, x: g.t, y: gecmis(g.tcpa) }], xAralik, yMin: 0, yMax: 10 });
+}
+
+function grafikSekme(ad) {
+  document.getElementById('grafikCanli').style.display = ad === 'canli' ? '' : 'none';
+  document.getElementById('grafikAnaliz').style.display = ad === 'analiz' ? '' : 'none';
+  document.getElementById('sekmeCanli').classList.toggle('active', ad === 'canli');
+  document.getElementById('sekmeAnaliz').classList.toggle('active', ad === 'analiz');
+  if (ad === 'canli') canliGrafikler(); else analizYukle();
+}
+
+function grafikAc() {
+  document.getElementById('grafikModal').classList.remove('hidden');
+  grafikSekme('canli');
+}
+
+const ANALIZ = [
+  ['Model karşılaştırması (görülmemiş gemilerde, 8 kat çapraz doğrulama)', ['model_karsilastirma'], ['model_karsilastirma']],
+  ['Hiperparametre analizi', ['hiperparametre'], ['hiperparametre']],
+  ['Veri seti', ['veri_dagilimlari'], ['veri_seti', 'istatistik_ozeti', 'boy_sinifi']],
+  ['Boğaz boyunca hız ve yanal konum', ['bogaz_boyunca_profil'], []],
+  ['Korelasyon', ['korelasyon'], []],
+  ['Anomali tespiti: 53 günün tamamı', ['anomali_gunluk', 'anomali_gecisler'], ['anomali_ozeti', 'anomali_gecisler']],
+  ['Açık senaryolarda sonuç ve doğal hareket', ['iz_acik_01', 'iz_acik_02', 'iz_acik_03'], ['acik_senaryo_sonuclari', 'dogal_hareket']],
+  ['Finallerde CPA/TCPA', ['cpa_final_01', 'cpa_final_03', 'cpa_final_06', 'cpa_final_07', 'cpa_final_10', 'cpa_final_11', 'cpa_final_12'], ['cpa_final_ozeti']],
+];
+async function analizYukle() {
+  const el = document.getElementById('grafikAnaliz');
+  if (el.childElementCount) return;
+  try {
+    const d = await (await fetch(`${API}/api/analiz`)).json();
+    el.innerHTML = ANALIZ.map(([baslik, resim, tablo]) => `<h3>${baslik}</h3>` +
+      resim.filter(r => d.grafikler.includes(r)).map(r => `<img class="analiz-resim" loading="lazy" src="${API}/grafikler/${r}.png" alt="${baslik}" style="${/korelasyon|anomali_gecisler/.test(r) ? 'max-width:760px' : ''}">`).join('') +
+      tablo.filter(a => d.tablolar[a]).map(a => `<div style="overflow-x:auto;"><table class="analiz-tablo"><tr>${d.tablolar[a].kolon.map(k => `<th>${k}</th>`).join('')}</tr>${d.tablolar[a].satir.map(s => `<tr>${s.map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}</table></div>`).join('')).join('');
+  } catch (e) { el.textContent = `Analiz sonuçları okunamadı: ${e.message}`; }
+}
+
+// AIS klasörü: sunucudaki günler ve tanker geçişleri
+let aisGunleri = null;
+async function aisKlasoruAc() {
+  try {
+    if (!aisGunleri) {
+      const res = await fetch(`${API}/api/ais`);
+      if (!res.ok) throw new Error(`API ${res.status}`);
+      aisGunleri = (await res.json()).gunler;
+    }
+  } catch (e) { addLog(`AIS klasörü okunamadı: ${e.message}`, 'crit'); return; }
+  document.getElementById('aisBaslik').textContent = `AIS KLASÖRÜ · ${aisGunleri.length} GÜNLÜK DOSYA`;
+  document.getElementById('aisModal').classList.remove('hidden');
+  if (!document.querySelector('#aisGunler .active')) aisGunSec(0);
+}
+
+function aisGunSec(no) {
+  document.getElementById('aisGunler').innerHTML = aisGunleri.map((g, i) =>
+    `<button class="btn ${i === no ? 'active' : ''}" title="ais_${g.gun}.json · ${g.mb} MB" onclick="aisGunSec(${i})"><span>${g.gun}</span><span>${g.gecisler.length} geçiş</span></button>`).join('');
+  document.getElementById('aisGecisler').innerHTML = aisGunleri[no].gecisler.map(p =>
+    `<button class="btn" onclick="aisGecisOynat('${p.id}')"><span>▶ ${new Date(p.giris_ts * 1000).toISOString().slice(11, 16)} · Tanker ${p.track}</span><span>${p.boy ? p.boy + ' m · ' : ''}${p.hiz} kn · ${Math.round(p.sure_dk)} dk</span></button>`).join('')
+    || '<div style="color:#94a3b8;">Bu günde güneyden kuzeye tanker geçişi yok.</div>';
+}
+
+async function aisGecisOynat(id, tur = 'ais') {
+  document.getElementById('aisModal').classList.add('hidden');
+  setVeriRozeti('AIS GEÇİŞİ YÜKLENİYOR…', false);
+  const istek = ++scenarioRequest;
+  try {
+    const res = await fetch(`${API}/api/${tur}/${id}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `API ${res.status}`);
+    if (istek === scenarioRequest) startScenario(data);
+  } catch (e) {
+    addLog(`AIS geçişi açılamadı: ${e.message}`, 'crit');
+    if (scenario && istek === scenarioRequest) setVeriRozeti(scenario.baslik || `GERÇEK SENARYO · ${scenario.id}`, true);
+  }
+}
+
+async function runHyperspeedThreeScenarioAudit() {
+  for (const id of ['acik_01', 'acik_02', 'acik_03']) {
+    try {
+      const m = (await fetchScenario(id)).metrikler;
+      addLog(`📊 ${id}: yol ${m.yol_hatasi_m} m, zaman ${m.zaman_hatasi_sn} sn, hız ${m.hiz_hatasi_kn} kn, en yakın ${m.en_yakin_m} m, karaya oturma ${m.karaya_oturma_adim}.`, 'good');
+    } catch (error) {
+      addLog(`${id} okunamadı: ${error.message}`, 'crit');
+    }
+  }
+}
+
+// ============================================================================
+// 5b. GERÇEK SENARYO OYNATMA, CPA/TCPA (KURALLAR 8.4) VE RİSK SKORU
+// ============================================================================
+//<CPA>
+const DEG = Math.PI / 180, NM_M = 1852, KNOT = 1852 / 3600, R_DUNYA = 6371008.8;
+
+// bogaz.py ilerlet() karşılığı: WGS84 eğrilik yarıçaplarıyla kısa mesafe ilerletme
+function ilerletJS(lat, lon, cog, sog, dt) {
+  const e2 = 0.00669437999014, a = 6378137, d = sog * KNOT * dt;
+  const dn = d * Math.cos(cog * DEG), de = d * Math.sin(cog * DEG);
+  const yaricap = la => {
+    const w = 1 - e2 * Math.sin(la * DEG) ** 2;
+    return { M: a * (1 - e2) / Math.pow(w, 1.5), N: a / Math.sqrt(w) };
+  };
+  const orta = lat + dn / yaricap(lat).M / DEG / 2, r = yaricap(orta);
+  return [lat + dn / r.M / DEG, lon + de / (r.N * Math.cos(orta * DEG)) / DEG];
+}
+
+// ts <= T olan son kaydın indisi
+function sonKayit(k, T) {
+  let lo = 0, hi = k.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (k[m][0] <= T) lo = m + 1; else hi = m; }
+  return lo - 1;
+}
+
+// Risk: 100 x CPA yakınlığı (0,5 nm) x ortalama(anlık mesafe yakınlığı (1 nm), TCPA yakınlığı (900 sn))
+// Uzaklaşan gemide TCPA payı sıfırdır.
+function riskHesapla(mesafeNm, cpaNm, tcpa) {
+  const sinir = v => Math.max(0, Math.min(1, v));
+  const c = sinir(1 - cpaNm / 0.5), t = tcpa > 0 ? sinir(1 - tcpa / 900) : 0, d = sinir(1 - mesafeNm);
+  return { skor: Math.round(100 * c * (d + t) / 2), c, t, d };
+}
+
+// Alarm mesafesi 50 m (kontrol.py'deki çarpışma sınırı). Kritik: şu an ya da 3 dk içinde altında; uyarı: 6 dk içinde.
+const ALARM_NM = 50 / 1852;
+function alarmSeviyesi(mesafeNm, cpaNm, tcpa) {
+  if (mesafeNm < ALARM_NM || (tcpa > 0 && tcpa <= 180 && cpaNm < ALARM_NM)) return 'kritik';
+  if (tcpa > 0 && tcpa <= 360 && cpaNm < ALARM_NM) return 'uyari';
+  return '';
+}
+
+// own: {lat, lon, sog, cog}. 2 nm dışındakiler icinde=false ile döner (yalnızca çizim için).
+function cpaHesapla(own, T, trafik, yasMax, yaricapNm) {
+  const out = [], vt = own.sog * KNOT;
+  for (const v of trafik) {
+    const i = sonKayit(v.k, T);
+    if (i < 0) continue;
+    const [ts, la, lo, sog, cog] = v.k[i];
+    if (ts < T - yasMax || sog == null || cog == null || sog >= 102.2 || cog >= 360) continue;
+    const [lat, lon] = ilerletJS(la, lo, cog, sog, T - ts);
+    const x = (lon - own.lon) * DEG * R_DUNYA * Math.cos(own.lat * DEG), y = (lat - own.lat) * DEG * R_DUNYA;
+    const vx = sog * KNOT * Math.sin(cog * DEG) - vt * Math.sin(own.cog * DEG);
+    const vy = sog * KNOT * Math.cos(cog * DEG) - vt * Math.cos(own.cog * DEG);
+    const v2 = vx * vx + vy * vy, tcpa = v2 > 0 ? -(x * vx + y * vy) / v2 : 0, ileri = Math.max(0, tcpa);
+    const mesafe = Math.hypot(x, y) / NM_M, cpa = Math.hypot(x + vx * ileri, y + vy * ileri) / NM_M;
+    out.push({ v, lat, lon, sog, cog, yas: T - ts, mesafe, cpa, tcpa, icinde: mesafe <= yaricapNm,
+      risk: riskHesapla(mesafe, cpa, tcpa), alarm: alarmSeviyesi(mesafe, cpa, tcpa) });
+  }
+  return out;
+}
+
+// İzdeki iki adım arasında konum, hız ve rota ara değeri; adım anında satırın kendisi
+function izDurumu(iz, T) {
+  const i = Math.max(0, Math.min(iz.length - 2, sonKayit(iz, T)));
+  const a = iz[i], b = iz[i + 1], w = Math.max(0, Math.min(1, (T - a[0]) / (b[0] - a[0] || 1)));
+  if (iz.kopuk && iz.kopuk[i + 1] && w < 1) return { lat: a[1], lon: a[2], sog: a[3], cog: a[4] };     // veri yok: son bilinen yerde bekler
+  const dc = ((b[4] - a[4] + 540) % 360) - 180;
+  return { lat: a[1] + (b[1] - a[1]) * w, lon: a[2] + (b[2] - a[2]) * w,
+    sog: a[3] + (b[3] - a[3]) * w, cog: (a[4] + dc * w + 360) % 360 };
+}
+//</CPA>
+
+let scenario = null;          // { id, gemi, iz, gercek_iz, trafik, metrikler, T }
+let hedefler = [];            // son CPA tablosu
+let scenarioRequest = 0, sonPanel = 0;
+const scenarioStore = new Map();
+const alarmDurumu = new Map();
+
+function setVeriRozeti(metin, gercek) {
+  const el = document.getElementById('veriRozeti');
+  el.textContent = metin;
+  el.style.cssText = gercek ? '' : 'background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fcd34d;';
+}
+
+async function fetchScenario(id) {
+  if (!scenarioStore.has(id)) {
+    const res = await fetch(`${API}/api/scenario/${id}`);
+    if (!res.ok) throw new Error((await res.json()).detail || `API ${res.status}`);
+    scenarioStore.set(id, await res.json());
+  }
+  return scenarioStore.get(id);
+}
+
+async function loadScenario(id) {
+  if (!id) return;
+  const istek = ++scenarioRequest;
+  setVeriRozeti(`${id} YÜKLENİYOR…`, true);
+  try {
+    const data = await fetchScenario(id);
+    if (istek !== scenarioRequest) return;      // bu arada başka senaryo seçildi
+    startScenario(data);
+  } catch (error) {
+    if (istek !== scenarioRequest) return;
+    setVeriRozeti(`${id} YÜKLENEMEDİ`, false);
+    addLog(`${id} yüklenemedi: ${error.message}`, 'crit');
+  }
+}
+
+const izDunya = (nokta, y) => { const w = latLonToWorld(nokta[1], nokta[2]); return new THREE.Vector3(w.x, y, w.z); };
+
+// Ham AIS izinde gemi iki kayıt arasında düz çizgiyle ancak aradaki yol biliniyorsa ilerletilir.
+// Uzun boşluk, imkânsız hız ya da karayı kesen çizgi "kopuk" sayılır; kopukta gemi son bilinen yerinde bekler.
+const KARA_PAYI = 4;       // 4 birim = 21 m: rıhtıma yanaşan gemi karada sayılmaz
+function hamIziHazirla(iz) {
+  const denizde = iz.filter(p => { const w = latLonToWorld(p[1], p[2]); return kiyiUzaklik(w.x, w.z) < KARA_PAYI * 2; });
+  const temiz = denizde.length >= 2 ? denizde : iz.slice();
+  temiz.atilan = iz.length - temiz.length;
+  temiz.kopuk = temiz.map((b, i) => {
+    if (!i) return null;
+    const a = temiz[i - 1], A = latLonToWorld(a[1], a[2]), B = latLonToWorld(b[1], b[2]), sn = b[0] - a[0], m = Math.hypot(B.x - A.x, B.z - A.z) * METRE_BIRIM;
+    const kn = m / Math.max(1, sn) / KNOT;
+    if (sn > 180) return { tur: 'bosluk', sn, m, kn };
+    if (kn > 38 && m > 200) return { tur: 'sicrama', sn, m, kn };
+    for (let s = 1; m > 60 && s < 10; s++) if (kiyiUzaklik(A.x + (B.x - A.x) * s / 10, A.z + (B.z - A.z) * s / 10) > KARA_PAYI) return { tur: 'bosluk', sn, m, kn };
+    return null;
+  });
+  return temiz;
+}
+// Çizgi parçaları: kopuk yerde çizgi çizilmez
+function izParcalari(iz, y) {
+  const d = iz.map(p => izDunya(p, y)), out = [];
+  for (let i = 1; i < d.length; i++) if (!(iz.kopuk && iz.kopuk[i])) out.push(d[i - 1], d[i]);
+  return out;
+}
+
+function startScenario(data) {
+  scenarioRequest++;
+  if (data.baslik && !data.demo) {
+    const ayni = data.gercek_iz === data.iz || data.gercek_iz.length === data.iz.length;
+    data = { ...data, iz: hamIziHazirla(data.iz), ham: true };
+    if (ayni) data.gercek_iz = data.iz;
+  }
+  scenario = { ...data, T: data.iz[0][0] };
+  trafficVessels.forEach(v => scene.remove(v.mesh));
+  trafficVessels = [];
+  hedefler = [];
+  alarmDurumu.clear();
+  demoYaz(data.demo ? 'serit' : '');
+
+  const L = Number(data.gemi.length_m) || (data.ham ? 25 : 200), B = Number(data.gemi.beam_m) || L / 6;
+  simState.specs = { length_m: L, beam_m: B, draft_m: data.gemi.draft_m, a: L * 0.8, b: L * 0.2, c: B / 2, d: B / 2 };
+  simState.currentKnots = 0;
+  simState.anomalyMode = 'normal';
+  ownshipMesh.scale.setScalar(Math.max(8, L / METRE_BIRIM) / 96);      // gerçek ölçek: 1 birim = 5,2 m
+  simState.ownWorldPoints = izParcalari(data.iz, 1.7);
+  simState.refWorldPoints = izParcalari(data.gercek_iz, 1.5);
+  ownTrackLine.geometry.dispose(); ownTrackLine.geometry = new THREE.BufferGeometry().setFromPoints(simState.ownWorldPoints);
+  refTrackLine.geometry.dispose(); refTrackLine.geometry = new THREE.BufferGeometry().setFromPoints(simState.refWorldPoints);
+
+  setVeriRozeti(data.baslik || `GERÇEK SENARYO · ${data.id}`, !data.demo);
+  document.getElementById('aisSourceTag').innerText = `${Math.round(L)}m×${Math.round(B)}m`;
+  document.getElementById('mSquat').innerText = data.gemi.draft_m ? `${data.gemi.draft_m} m` : '—';
+  const m = data.metrikler, yaz = (id, metin) => { document.getElementById(id).innerText = metin; };
+  yaz('kpiSim', m.yol_hatasi_m !== undefined ? `${m.yol_hatasi_m} m` : 'referans yok');
+  yaz('kpiRmse', m.zaman_hatasi_sn !== undefined ? `${m.zaman_hatasi_sn} sn / ${m.hiz_hatasi_kn} kn` : 'referans yok');
+  yaz('kpiSafe', m.en_yakin_m !== undefined ? `${m.en_yakin_m} m / ${m.karaya_oturma_adim} adım` : '—');
+  document.getElementById('scenarioSelect').value = scenarioStore.has(data.id) ? data.id : '';
+  ['acik_01', 'acik_02', 'acik_03'].forEach(id => document.getElementById(`sc_${id}`).classList.toggle('active', id === data.id));
+  currentDatasetSummary = { source: data.baslik || data.id, vessel: data.gemi, duration_s: data.iz[data.iz.length - 1][0] - data.iz[0][0],
+    traffic_vessels: data.trafik.length, traffic_records: data.trafik.reduce((n, v) => n + v.k.length, 0), metrics: m };
+  if (isPaused) togglePause();
+  if (data.iz.atilan) addLog(`⚠️ ${data.iz.atilan} kayıt gemiyi karada gösteriyor; hatalı sayıldı, çizilmedi.`, 'warn');
+  addLog(`▶ ${data.baslik || data.id}: ${data.iz.length} adım, ${data.trafik.length} trafik gemisi.`, 'good');
+}
+
+function gemiTuru(tip) {
+  if (tip >= 80 && tip < 90) return 'Tanker';
+  if (tip >= 70 && tip < 80) return 'Yük';
+  if (tip >= 60 && tip < 70) return 'Yolcu';
+  if (tip === 52 || tip === 31 || tip === 32) return 'Römorkör';
+  if (tip === 50) return 'Kılavuz';
+  if (tip === 30) return 'Balıkçı';
+  return 'Gemi';
+}
+
+// Son kayıttan bu yana tahminle ilerletilen gemi kıyıyı aşarsa kıyıda durdurulur (yalnız çizim; CPA hesabı değişmez)
+function denizdeTut(h) {
+  const p = latLonToWorld(h.lat, h.lon);
+  if (kiyiUzaklik(p.x, p.z) <= 0) return p;
+  const k = h.v.k[sonKayit(h.v.k, scenario.T)], a = latLonToWorld(k[1], k[2]), d = kiyiUzaklik(a.x, a.z);
+  if (d > 0) return { ...a, karada: d > 2 * KARA_PAYI };         // kaydın kendisi karada: rıhtım payını aşıyorsa çizilmez
+  let alt = 0, ust = 1;
+  for (let i = 0; i < 12; i++) { const o = (alt + ust) / 2; if (kiyiUzaklik(a.x + (p.x - a.x) * o, a.z + (p.z - a.z) * o) > 0) ust = o; else alt = o; }
+  return { x: a.x + (p.x - a.x) * alt, z: a.z + (p.z - a.z) * alt };
+}
+
+function hamKopuk() {
+  const iz = scenario.iz;
+  if (!iz.kopuk) return null;
+  const i = sonKayit(iz, scenario.T), k = iz.kopuk[i + 1];
+  return k ? { ...k, bitis: iz[i + 1][0], i: i + 1 } : null;
+}
+function hamUyari() {
+  const k = hamKopuk(), el = document.getElementById('demoBanner'), o = scenario.olay;
+  let metin = '';
+  if (k && k.tur === 'bosluk') {
+    metin = `📡 SİNYAL YOK · ${Math.round(scenario.T - scenario.iz[k.i - 1][0])} / ${k.sn} sn · gemi son bilinen yerinde gösteriliyor`;
+    if (scenario.sonKopuk !== k.i) { scenario.sonKopuk = k.i; addLog(`📡 AIS boşluğu: ${k.sn} sn kayıt yok, sonraki kayıt ${Math.round(k.m)} m ötede. Arada izlenen yol bilinmiyor.`, 'warn'); }
+  } else {
+    const i = sonKayit(scenario.iz, scenario.T);
+    for (let j = i; j > 0 && scenario.T - scenario.iz[j][0] < 60; j--) {
+      const s = scenario.iz.kopuk[j];
+      if (s && s.tur === 'sicrama') { metin = `🚨 KONUM SIÇRAMASI · ${s.sn} sn'de ${Math.round(s.m)} m (${Math.round(s.kn)} kn) · bu konum güvenilmez`; break; }
+    }
+    if (!metin && o && o.type === 'SPEED_MISMATCH' && Math.abs(scenario.T - o.ts) < 60) metin = `🚨 HIZ TUTARSIZLIĞI · ${o.title}`;
+    else if (!metin && o && scenario.T < o.olay_bas) metin = `🔍 ${o.anomaly_id} · olaya ${Math.ceil((o.olay_bas - scenario.T) / 60)} dk`;
+  }
+  if (el.textContent !== metin) el.textContent = metin;
+}
+
+function stepScenario(simSec) {
+  const bitis = scenario.iz[scenario.iz.length - 1][0], once = scenario.T;
+  const kop = hamKopuk();
+  if (kop && kop.tur === 'bosluk' && simSec > 0) simSec = Math.max(simSec, simSec / simSpeed * kop.sn / 5);      // boşluk ekranda en çok 5 sn sürer
+  scenario.T = Math.min(bitis, kop && kop.tur === 'bosluk' ? Math.min(kop.bitis, scenario.T + simSec) : scenario.T + simSec);
+  if (scenario.ham) hamUyari();
+  if (scenario.T >= bitis && once < bitis) addLog(`🏁 ${scenario.id} tamamlandı.`, 'good');
+  const own = izDurumu(scenario.iz, scenario.T), w = latLonToWorld(own.lat, own.lon);
+  simState.x = w.x; simState.z = w.z; simState.yaw = -own.cog * DEG; simState.speedKnots = own.sog;
+  scenario.own = own;
+  const ck = scenario.cpa_kontrol || { kayit_yasi_max_sn: 180, yaricap_nm: 2 };
+  hedefler = cpaHesapla(own, scenario.T, scenario.trafik, ck.kayit_yasi_max_sn, ck.yaricap_nm);
+
+  const gorunen = new Set();
+  for (const h of hedefler) {
+    let g = h.v.gorsel;
+    if (!g || g.sahne !== scenario) {
+      const boy = Number(h.v.boy) || 25, birim = Math.max(5, boy / METRE_BIRIM);   // gerçek ölçek (en az 26 m)
+      const mesh = trafikGemisi(boy, birim);
+      g = h.v.gorsel = { id: h.v.id === DEMO_TRACK ? 'TERS YÖN (DEMO)' : `${gemiTuru(h.v.tip)} ${h.v.id}`, mesh, sahne: scenario, yeni: true };
+      scene.add(mesh);
+      trafficVessels.push(g);
+    }
+    const p = denizdeTut(h), yer = worldToLatLon(p.x, p.z);
+    h.cLat = yer.lat; h.cLon = yer.lon;
+    // yeni AIS kaydı gelince çizimdeki düzeltme yumuşatılır; hesaplar yumuşatılmamış konumu kullanır
+    const oran = g.yeni || Math.hypot(p.x - g.x, p.z - g.z) > 120 ? 1 : 0.25;
+    g.x = oran === 1 ? p.x : g.x + (p.x - g.x) * oran;
+    g.z = oran === 1 ? p.z : g.z + (p.z - g.z) * oran;
+    g.yeni = false;
+    g.h = h;
+    g.mesh.position.set(g.x, 0, g.z);
+    if (h.sog > 0.5) g.mesh.rotation.y = -h.cog * DEG;
+    if (!p.karada) gorunen.add(g);
+  }
+  for (const g of trafficVessels) { g.mesh.visible = gorunen.has(g); if (!g.mesh.visible) { g.h = null; g.yeni = true; } }
+}
+
+function tcpaMetni(s) { return s <= 0 ? 'uzaklaşıyor' : `${Math.round(s)} sn`; }
+
+// Alarm ışıkları: ekran kenarı, uyarı kulesi ve alarm veren gemilerin üstünde 3D çakar
+const parlamaDokusu = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d', { willReadFrequently: true }), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+const cakarlar = Array.from({ length: 9 }, () => {
+  const isik = new THREE.Sprite(new THREE.SpriteMaterial({ map: parlamaDokusu, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }));
+  const halka = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+  isik.visible = halka.visible = false;
+  scene.add(isik, halka);
+  return { isik, halka };
+});
+
+function alarmIsiklariYaz(seviye) {
+  const acik = document.getElementById('toggleAlarm').checked;
+  document.getElementById('alarmKule').style.display = acik ? '' : 'none';
+  const kenar = acik && seviye !== 'guvenli' ? seviye : '', el = document.getElementById('alarmIsik');
+  if (el.className !== kenar) el.className = kenar;      // sınıf değişmezse animasyon baştan başlamaz
+  document.querySelectorAll('#alarmKule .lamba').forEach(l => l.classList.toggle('yanik', l.classList.contains(seviye)));
+}
+
+function cakarlariCiz(now) {
+  const acik = scenario && document.getElementById('toggleAlarm').checked;
+  const alarmli = acik ? hedefler.filter(h => h.icinde && h.alarm).sort((a, b) => (b.alarm === 'kritik') - (a.alarm === 'kritik') || a.mesafe - b.mesafe).slice(0, cakarlar.length - 1) : [];
+  const yerler = alarmli.map(h => ({ x: h.v.gorsel.x, z: h.v.gorsel.z, y: 20, boy: Math.max(20, (Number(h.v.boy) || 25) / METRE_BIRIM * 0.8), seviye: h.alarm }));
+  if (alarmli.length) yerler.push({ x: simState.x, z: simState.z, y: 34 * ownshipMesh.scale.y, kic: 32 * ownshipMesh.scale.z, boy: 75 * ownshipMesh.scale.x, seviye: alarmli[0].alarm });   // radar direğinde
+  cakarlar.forEach((c, i) => {
+    const y = yerler[i];
+    c.isik.visible = c.halka.visible = !!y;
+    if (!y) return;
+    const sure = y.seviye === 'kritik' ? 1000 : 1800, faz = (now % sure) / sure, nabiz = 0.5 - 0.5 * Math.cos(faz * 2 * Math.PI);
+    const renk = y.seviye === 'kritik' ? 0xff2a2a : 0xff9d0a;
+    c.isik.material.color.setHex(renk); c.halka.material.color.setHex(renk);
+    c.isik.position.set(y.x + Math.sin(simState.yaw) * (y.kic || 0), y.y, y.z + Math.cos(simState.yaw) * (y.kic || 0));
+    const uzak = camera.position.distanceTo(c.isik.position);
+    c.isik.scale.setScalar(Math.max(16, uzak * 0.085) * (0.55 + 0.45 * nabiz));     // uzaktaki çakar da seçilsin
+    c.isik.material.opacity = 0.15 + 0.85 * nabiz;
+    c.halka.position.set(y.x, 2.2, y.z);
+    c.halka.scale.setScalar(y.boy * (0.7 + 0.9 * faz));                              // dışa yayılan halka
+    c.halka.material.opacity = 0.9 * (1 - faz);
+  });
+}
+
+function updateScenarioPanels() {
+  const yakin = hedefler.filter(h => h.icinde).sort((a, b) => b.risk.skor - a.risk.skor || a.mesafe - b.mesafe);
+  const ad = h => h.v.gorsel.id;
+  const etiket = { kritik: 'KRİTİK', uyari: 'UYARI', '': 'İZLENİYOR' };
+  const oncelik = h => h.alarm === 'kritik' ? 2 : h.alarm === 'uyari' ? 1 : 0;
+  const liste = [...yakin].sort((a, b) => oncelik(b) - oncelik(a) || b.risk.skor - a.risk.skor);
+  document.getElementById('targetCount').textContent = `${yakin.length} gemi`;
+  document.getElementById('targetList').innerHTML = liste.slice(0, 7).map(h => `
+    <div class="target ${h.alarm}">
+      <b>${ad(h)}</b><span class="rozet ${h.alarm}">${etiket[h.alarm]} · RİSK ${h.risk.skor}</span>
+      <div class="nums"><span>CPA ${h.cpa.toFixed(2)} nm</span><span>TCPA ${Math.round(h.tcpa)} sn</span><span>${Math.round(h.mesafe * NM_M)} m</span></div>
+    </div>`).join('') || '<div style="color:#94a3b8;">2 nm içinde AIS gemisi yok.</div>';
+
+  for (const h of yakin) {
+    const onceki = alarmDurumu.get(h.v.id) || { seviye: '', T: -Infinity };
+    if (h.alarm === 'kritik' && onceki.seviye !== 'kritik' && scenario.T - onceki.T > 120) {
+      addLog(`🚨 ${ad(h)}: mesafe ${Math.round(h.mesafe * NM_M)} m, CPA ${h.cpa.toFixed(2)} nm, TCPA ${tcpaMetni(h.tcpa)}`, 'crit');
+      onceki.T = scenario.T;
+    }
+    alarmDurumu.set(h.v.id, { seviye: h.alarm, T: onceki.T });
+  }
+  const alarm = liste.length && liste[0].alarm ? liste[0] : null;
+  const banner = document.getElementById('alarmBanner');
+  banner.className = `alarm-banner ${alarm ? alarm.alarm : ''}`;
+  banner.textContent = alarm ? `${alarm.alarm === 'kritik' ? '🚨 KRİTİK YAKINLAŞMA' : '⚠️ YAKINLAŞMA'} · ${ad(alarm)} · CPA ${alarm.cpa.toFixed(2)} nm · TCPA ${tcpaMetni(alarm.tcpa)}` : '';
+
+  alarmIsiklariYaz(alarm ? alarm.alarm : 'guvenli');
+  demoMetniYaz();
+  miniGrafikler();
+  if (!document.getElementById('grafikModal').classList.contains('hidden') && document.getElementById('grafikCanli').style.display !== 'none') canliGrafikler();
+
+  const ilk = yakin[0], yaklasan = yakin.filter(h => h.tcpa > 0);
+  const enYakin = yakin.reduce((a, h) => (!a || h.mesafe < a.mesafe ? h : a), null);
+  const renk = s => s === 'kritik' ? 'val crit' : s === 'uyari' ? 'val warn' : 'val good';
+  document.getElementById('mCpa').innerText = yaklasan.length ? `${Math.min(...yaklasan.map(h => h.cpa)).toFixed(2)} nm` : '—';
+  document.getElementById('mRisk').innerText = ilk ? `${ilk.risk.skor}/100` : '0/100';
+  document.getElementById('mRisk').className = renk(alarm ? alarm.alarm : '');
+  document.getElementById('kpiObb').innerText = enYakin ? `${Math.round(enYakin.mesafe * NM_M)} m` : '—';
+  document.getElementById('kpiObb').className = renk(enYakin ? enYakin.alarm : '');
+  updateXaiBars(...(ilk ? [ilk.risk.c, ilk.risk.t, ilk.risk.d] : [0, 0, 0]).map(v => Math.round(v * 100)));
+  const gecen = Math.round(scenario.T - scenario.iz[0][0]), iki = n => String(n).padStart(2, '0');
+  document.getElementById('hudClock').textContent = `${iki(Math.floor(gecen / 3600))}:${iki(Math.floor(gecen / 60) % 60)}:${iki(gecen % 60)}`;
+}
+
+checkBackendAndLoad();
+
+const aisSatiri = p => [p.ts, p.lat, p.lon, p.sog, p.cog];
+const gecerliKonum = p => p.lat != null && p.lon != null && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
+const gecerliIz = kayitlar => kayitlar.filter(p => gecerliKonum(p) && p.sog != null && p.cog != null && p.sog < 102.2 && p.cog < 360)
+  .sort((a, b) => a.ts - b.ts).filter((p, i, d) => !i || p.ts > d[i - 1].ts).map(aisSatiri);
+
+// Yüklenen senaryo dosyası: sunucuda varsa yapay kaptan izi, yoksa dosyadaki gerçek iz oynatılır
+async function runUploadedScenario(name, s) {
+  if ([...document.getElementById('scenarioSelect').options].some(o => o.value === s.senaryo_id)) return loadScenario(s.senaryo_id);
+  if (!Array.isArray(s.gercek_iz)) throw new Error('gerçek iz yok; dosyayı finaller/ klasörüne koyup sayfayı yenileyin');
+  const gruplar = new Map();
+  for (const p of [...s.trafik].sort((a, b) => a.ts - b.ts)) {
+    if (!gecerliKonum(p)) continue;
+    if (!gruplar.has(p.track_id)) gruplar.set(p.track_id, { id: p.track_id, tip: p.ship_type, boy: p.length_m, k: [] });
+    gruplar.get(p.track_id).k.push(aisSatiri(p));
+  }
+  const iz = gecerliIz(s.gercek_iz);
+  startScenario({ id: s.senaryo_id, baslik: `GERÇEK İZ · ${name}`, gemi: s.gemi || {}, cpa_kontrol: s.cpa_kontrol, iz, gercek_iz: iz, trafik: [...gruplar.values()], metrikler: {} });
+}
+
+async function handleScenarioOrAISUpload(event) {
+  const files = Array.from(event.target.files || []);
+  if (!files.length) return;
+
+  const scenarioFiles = files.filter(file => /^(acik|final)_[\w-]+\.json$/i.test(file.name));
+  if (scenarioFiles.length) {
+    try {
+      if (scenarioFiles.length > 1) addLog(`${scenarioFiles.length} senaryo seçildi; ${scenarioFiles[0].name} oynatılıyor.`, "warn");
+      await runUploadedScenario(scenarioFiles[0].name, JSON.parse(await scenarioFiles[0].text()));
+    } catch (error) {
+      addLog(`${scenarioFiles[0].name} oynatılamadı: ${error.message}`, "crit");
+    }
+    event.target.value = "";
+    return;
+  }
+
+  let selectedFiles = files;
+  if (files.length > 1) {
+    const datedFiles = files.filter(file => /^ais_\d{4}-\d{2}-\d{2}\.json$/i.test(file.name));
+    if (!datedFiles.length) {
+      addLog("Birden fazla JSON seçildi. AIS günlük dosyaları için en güncel ais_YYYY-MM-DD.json seçin veya senaryo dosyalarını kullanın.", "crit");
+      event.target.value = "";
+      return;
+    }
+    selectedFiles = [datedFiles.sort((a, b) => a.name.localeCompare(b.name)).pop()];
+    addLog(`${files.length} dosyalı seçimden en güncel gün (${selectedFiles[0].name}) önizleme için yüklenecek. Eğitim motoru veri klasöründeki bütün günleri tarar.`, "warn");
+  }
+
+  let loadedPayloads;
+  try {
+    loadedPayloads = await Promise.all(selectedFiles.map(async file => {
+      const text = await file.text();
+      return { name: file.name, data: JSON.parse(text) };
+    }));
+  } catch (error) {
+    addLog(`AIS JSON okunamadı: ${error.message}`, "crit");
+    event.target.value = "";
+    return;
+  }
+
+  const data = {
+    vessels: [],
+    date: loadedPayloads.find(item => item.data.date)?.data.date || "çoklu-ais"
+  };
+  for (const item of loadedPayloads) {
+    if (Array.isArray(item.data.vessels)) data.vessels.push(...item.data.vessels);
+  }
+
+  if (!data.vessels.length) {
+    addLog("Geçerli AIS JSON bulunamadı. Dosyanın 'vessels' dizisi içermesi gerekiyor.", "crit");
+    event.target.value = "";
+    return;
+  }
+  const sourceLabel = selectedFiles.length === 1 ? selectedFiles[0].name : `${selectedFiles.length} AIS dosyası`;
+  summarizeAISPayload(sourceLabel, data);
+
+  // Güneyden kuzeye geçen ilk tanker, yoksa en uzun iz
+  const izli = data.vessels.filter(v => Array.isArray(v.positions) && v.positions.length > 20);
+  const gecis = v => { const iz = gecerliIz(v.positions); return iz.length > 1 && iz[iz.length - 1][1] - iz[0][1] > 0.14; };
+  const hedef = izli.find(v => v.ship_type >= 80 && v.ship_type <= 89 && gecis(v)) || izli.sort((a, b) => b.positions.length - a.positions.length)[0];
+  event.target.value = "";
+  const iz = hedef ? gecerliIz(hedef.positions) : [];
+  if (iz.length < 2) { addLog("Dosyada oynatılacak uzunlukta iz yok.", "crit"); return; }
+  const t0 = iz[0][0] - 180, t1 = iz[iz.length - 1][0];
+  const trafik = data.vessels.filter(v => v !== hedef && Array.isArray(v.positions)).map(v => ({
+    id: v.track_id, tip: v.ship_type, boy: v.length_m,
+    k: v.positions.filter(p => p.ts >= t0 && p.ts <= t1 && gecerliKonum(p)).sort((a, b) => a.ts - b.ts).map(aisSatiri)
+  })).filter(v => v.k.length);
+  startScenario({ id: String(hedef.track_id), baslik: `GERÇEK AIS · ${sourceLabel} · Track ${hedef.track_id}`, gemi: hedef, iz, gercek_iz: iz, trafik, metrikler: {} });
+}
+
+// ============================================================================
+// 6. CAMERA, CONTROLS & ANOMALY TRIGGERS
+// ============================================================================
+let cameraMode = 'bridge';
+let freeCamAngle = { yaw: 0.4, pitch: 0.25, dist: 240 };
+let isDragging = false, prevMouse = { x: 0, y: 0 };
+
+canvas.addEventListener('mousedown', e => { isDragging = true; prevMouse = { x: e.clientX, y: e.clientY }; });
+window.addEventListener('mouseup', () => isDragging = false);
+window.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  freeCamAngle.yaw -= (e.clientX - prevMouse.x) * 0.006;
+  freeCamAngle.pitch = Math.max(0.05, Math.min(1.2, freeCamAngle.pitch + (e.clientY - prevMouse.y) * 0.005));
+  prevMouse = { x: e.clientX, y: e.clientY };
+});
+canvas.addEventListener('wheel', e => { freeCamAngle.dist = Math.max(70, Math.min(900, freeCamAngle.dist + e.deltaY * 0.25)); });
+
+function setCamera(mode) {
+  cameraMode = mode;
+  ['camBridge', 'camBow', 'camDrone', 'camFree'].forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById('cam' + mode.charAt(0).toUpperCase() + mode.slice(1)).classList.add('active');
+}
+
+function setTimeOfDay(tod) {
+  ['todSunset', 'todDay', 'todNight'].forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById('tod' + tod.charAt(0).toUpperCase() + tod.slice(1)).classList.add('active');
+  if (tod === 'sunset') {
+    skyUniforms.sunDir.value.set(-0.35, 0.14, -0.92).normalize();
+    skyUniforms.topColor.value.setHex(0x0b254a); skyUniforms.midColor.value.setHex(0x1e4e8c); skyUniforms.horizonColor.value.setHex(0xf29f67);
+    sunLight.intensity = 1.65; fog.color.setHex(0x1e2c42);
+  } else if (tod === 'day') {
+    skyUniforms.sunDir.value.set(0.25, 0.78, -0.55).normalize();
+    skyUniforms.topColor.value.setHex(0x1d63b8); skyUniforms.midColor.value.setHex(0x60a5fa); skyUniforms.horizonColor.value.setHex(0xbae6fd);
+    sunLight.intensity = 2.2; fog.color.setHex(0x93c5fd);
+  } else {
+    skyUniforms.sunDir.value.set(-0.3, -0.15, -0.9).normalize();
+    skyUniforms.topColor.value.setHex(0x020617); skyUniforms.midColor.value.setHex(0x091326); skyUniforms.horizonColor.value.setHex(0x0f172a);
+    sunLight.intensity = 0.45; fog.color.setHex(0x060d1a);
+  }
+}
+
+function teleportTo(newT) {
+  if (!scenario) return placeShipAtProgress(newT);
+  // senaryoda: geminin o bölgeye vardığı ana git
+  const p = channelCurve.getPoint(newT);
+  const uzaklik = simState.ownWorldPoints.map(q => Math.hypot(q.x - p.x, q.z - p.z));
+  scenario.T = scenario.iz[uzaklik.indexOf(Math.min(...uzaklik))][0];
+  alarmDurumu.clear();
+}
+
+// ---- Demo olaylar: gerçek senaryonun üstüne eklenen, ekranda DEMO yazan yapay olaylar ----
+const DEMO_TRACK = 999999, AKINTI = { kn: 5.6, yon: 180 };
+let demoTur = '', sahteGemi = null;
+
+const akintiOklari = Array.from({ length: 12 }, () => {
+  const ok = new THREE.ArrowHelper(new THREE.Vector3(Math.sin(AKINTI.yon * DEG), 0, -Math.cos(AKINTI.yon * DEG)), new THREE.Vector3(), 46, 0x22d3ee, 16, 9);
+  ok.visible = false; scene.add(ok);
+  return ok;
+});
+
+function demoYaz(tur) {
+  demoTur = tur;
+  if (tur !== 'sahte') sahteGemi = null;
+  document.querySelectorAll('[data-demo]').forEach(b => b.classList.toggle('active', b.dataset.demo === tur));
+  document.getElementById('demoBanner').textContent = '';
+}
+
+async function demoKapat() {
+  const taban = scenario.demo ? scenario.demo.taban : scenario.id, T = scenario.T, veri = scenario.asil;
+  if (demoTur === 'akinti') { demoYaz(''); setVeriRozeti(scenario.baslik || `GERÇEK SENARYO · ${scenario.id}`, true); return; }
+  if (veri) startScenario(veri); else await loadScenario(taban);
+  if (scenario.id === taban) scenario.T = Math.min(T, scenario.iz[scenario.iz.length - 1][0]);
+}
+
+async function demoOlay(tur) {
+  if (!scenario) return triggerAnomaly({ serit: 'rogue', sahte: 'spoof', akinti: 'current' }[tur]);
+  const ayni = demoTur === tur;
+  if (demoTur) await demoKapat();
+  if (ayni) return;                                           // ikinci basış olayı kapatır
+  if (tur === 'serit') return seritIhlali();
+  if (tur === 'sahte') return sahteKonum();
+  const i = scenario.iz.findIndex(p => p[1] >= 41.068);       // Kandilli'ye giriş
+  if (i >= 0) scenario.T = scenario.iz[i][0];
+  demoYaz('akinti');
+  setVeriRozeti('DEMO OLAY · KANDİLLİ AKINTISI', false);
+  setCamera('drone');
+  addLog('🎬 DEMO: 5,6 kn güneye akan akıntı varsayıldı. Pakette akıntı verisi yok; tankerin izi değişmez, bu izi tutmak için gereken pruva hesaplanır.', 'warn');
+}
+
+async function seritIhlali() {
+  const idler = [...document.getElementById('scenarioSelect').options].map(o => o.value);
+  const taban = idler.includes(scenario.id) ? scenario.id : 'acik_01', istek = ++scenarioRequest;
+  setVeriRozeti('DEMO · KAPTAN YENİDEN KARAR VERİYOR…', false);
+  try {
+    const res = await fetch(`${API}/api/demo/serit/${taban}`), data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `API ${res.status}`);
+    if (istek !== scenarioRequest) return;
+    startScenario({ ...data, baslik: `DEMO OLAY · ŞERİT İHLALİ · ${taban}` });
+    scenario.T = data.demo.baslangic_ts - 20;
+    setCamera('drone');
+    addLog(`🎬 DEMO: tankerin yoluna ters yönden yapay gemi kondu, yapay kaptan baştan çalıştırıldı. Eski izde kalsa geçiş ${data.demo.kacmasa_m} m, kaptanın kararıyla ${data.demo.kaptan_m} m.`, 'warn');
+  } catch (e) {
+    if (istek !== scenarioRequest) return;
+    setVeriRozeti(scenario.baslik || `GERÇEK SENARYO · ${scenario.id}`, true);
+    addLog(`Şerit ihlali demosu açılamadı: ${e.message}`, 'crit');
+  }
+}
+
+// Yakındaki gerçek bir geminin AIS konumu 150 sn boyunca 30 sn'de bir 1,2 km sıçratılır
+function sahteKonum() {
+  const aday = hedefler.filter(h => h.icinde && h.sog > 4 && h.mesafe > 0.1).sort((a, b) => a.mesafe - b.mesafe)[0];
+  if (!aday) { addLog('Yakında seyir halinde gemi yok; biraz sonra yeniden deneyin.', 'warn'); return; }
+  const asil = { ...scenario }, T0 = Math.ceil(scenario.T) + 20, v = aday.v, sahte = [];
+  delete asil.asil; delete asil.T;
+  for (let t = 0; t < 150; t += 10) {
+    const g = izDurumu(v.k.length > 1 ? v.k : [v.k[0], v.k[0]], T0 + t), kay = Math.floor(t / 30) % 2 === 0;
+    const [lat, lon] = kay ? ilerletJS(g.lat, g.lon, scenario.own.cog, 3600 / 1852 * 1200, 1) : [g.lat, g.lon];
+    sahte.push([T0 + t, lat, lon, aday.sog, aday.cog]);
+  }
+  const yeni = { ...v, k: [...v.k.filter(k => k[0] < T0), ...sahte, ...v.k.filter(k => k[0] > T0 + 150)] };
+  scenario.trafik = scenario.trafik.map(x => x === v ? yeni : x);
+  scenario.asil = asil;
+  scenario.grafik = null;
+  demoYaz('sahte');
+  sahteGemi = { id: v.id, ad: v.gorsel.id, T0 };
+  setVeriRozeti('DEMO OLAY · AIS SPOOFING', false);
+  addLog(`🎬 DEMO: ${v.gorsel.id} gemisinin AIS konumu 20 sn sonra yapay olarak sıçratılacak. Tankerin izi değişmez.`, 'warn');
+}
+
+// Son 60 sn'deki kayıtlarda fiziksel olarak imkânsız konum sıçraması (38 kn üstü ve 200 m'den uzun); kn ya da 0
+function konumSicramasi(v, T) {
+  let enBuyuk = 0;
+  for (let i = sonKayit(v.k, T); i > 0 && v.k[i][0] > T - 60; i--) {
+    const a = v.k[i - 1], b = v.k[i], m = Math.hypot(b[1] - a[1], (b[2] - a[2]) * Math.cos(b[1] * DEG)) * DEG * R_DUNYA;
+    const kn = m / (b[0] - a[0]) / KNOT;
+    if (m > 200 && kn > 38) enBuyuk = Math.max(enBuyuk, kn);
+  }
+  return Math.round(enBuyuk);
+}
+
+// Akıntıda yerdeki izi tutmak için gereken pruva ve suya göre hız
+function akintiPruvasi(own) {
+  const x = own.sog * Math.sin(own.cog * DEG) - AKINTI.kn * Math.sin(AKINTI.yon * DEG);
+  const y = own.sog * Math.cos(own.cog * DEG) - AKINTI.kn * Math.cos(AKINTI.yon * DEG);
+  const pruva = (Math.atan2(x, y) / DEG + 360) % 360;
+  return { pruva, hiz: Math.hypot(x, y), duzeltme: ((pruva - own.cog + 540) % 360) - 180 };
+}
+
+function demoMetniYaz() {
+  let metin = '';
+  if (demoTur === 'serit') {
+    const h = hedefler.find(x => x.v.id === DEMO_TRACK), d = scenario.demo;
+    metin = `🎬 DEMO · ŞERİT İHLALİ · ${h ? `ters yönden gelen gemi ${Math.round(h.mesafe * NM_M)} m` : scenario.T < d.baslangic_ts ? 'gemi birazdan görünecek' : 'gemi geçti'} · kaptan kaçınmasa ${d.kacmasa_m} m, kararıyla ${d.kaptan_m} m`;
+  } else if (demoTur === 'sahte') {
+    const v = scenario.trafik.find(x => x.id === sahteGemi.id), kn = konumSicramasi(v, scenario.T);
+    metin = `🎬 DEMO · AIS SPOOFING · ${sahteGemi.ad} · ${kn ? `🚨 imkânsız sıçrama yakalandı: ${kn} kn` : scenario.T < sahteGemi.T0 ? 'konum normal, sıçrama bekleniyor' : 'konum yeniden normal'}`;
+    if (kn && !sahteGemi.yazildi) { sahteGemi.yazildi = true; addLog(`📡 ${sahteGemi.ad}: ${kn} kn'lik konum sıçraması; AIS konumu güvenilmez.`, 'crit'); }
+  } else if (demoTur === 'akinti') {
+    const a = akintiPruvasi(scenario.own);
+    metin = `🎬 DEMO · AKINTI ${AKINTI.kn} kn güneye (varsayım) · izi tutmak için pruva ${a.pruva.toFixed(0)}° (${Math.abs(a.duzeltme).toFixed(0)}° ${a.duzeltme < 0 ? 'iskeleye' : 'sancağa'}) · suya göre hız ${a.hiz.toFixed(1)} kn`;
+  }
+  document.getElementById('demoBanner').textContent = metin;
+}
+
+function akintiCiz(now) {
+  const acik = scenario && demoTur === 'akinti', kay = (now / 1000 * 22) % 130;
+  akintiOklari.forEach((ok, i) => {
+    ok.visible = !!acik;
+    if (!acik) return;
+    const yan = ((i % 4) - 1.5) * 62, boy = (Math.floor(i / 4) - 1.3) * 130 + kay;
+    ok.position.set(simState.x + Math.cos(AKINTI.yon * DEG) * yan + Math.sin(AKINTI.yon * DEG) * boy, 4, simState.z + Math.sin(AKINTI.yon * DEG) * yan - Math.cos(AKINTI.yon * DEG) * boy);
+  });
+}
+
+function triggerAnomaly(type) {
+  simState.anomalyMode = type;
+  const ch = getChannelInfoAtXZ(simState.x, simState.z);
+  if (type === 'rogue') {
+    trafficVessels[0].t = Math.min(0.95, ch.t + 0.07);
+    trafficVessels[0].isRogue = true;
+    updateXaiBars(28, 20, 52);
+    addLog("🎬 GÖRSEL DEMO: Trafik gemisi şerit ihlali konumuna alındı. Bu görsel olay gerçek AIS/model girdisi değildir.", "warn");
+  } else if (type === 'spoof') {
+    trafficVessels[1].isSpoofed = true;
+    addLog("🎬 GÖRSEL DEMO: AIS spoof işareti gösteriliyor; algılama başarısı ölçülmüyor.", "warn");
+  } else if (type === 'current') {
+    simState.currentKnots = 5.6;
+    updateXaiBars(32, 54, 14);
+    addLog("🎬 GÖRSEL DEMO: Akıntı değeri 5.6 kn olarak gösteriliyor; gerçek hidrodinamik model doğrulanmış değildir.", "warn");
+  }
+}
+
+function updateXaiBars(tss, cur, col) {
+  document.getElementById('xaiTssVal').innerText = `%${tss}`; document.getElementById('xaiTssBar').style.width = `${tss}%`;
+  document.getElementById('xaiCurVal').innerText = `%${cur}`; document.getElementById('xaiCurBar').style.width = `${cur}%`;
+  document.getElementById('xaiColVal').innerText = `%${col}`; document.getElementById('xaiColBar').style.width = `${col}%`;
+}
+
+function resetSim() {
+  if (isPaused) togglePause();
+  if (scenario) { scenario.T = scenario.iz[0][0]; alarmDurumu.clear(); return; }
+  simState.currentKnots = 2.8; simState.anomalyMode = 'normal';
+  simElapsedSeconds = 0;
+  placeShipAtProgress(0.04);
+  initDefaultTraffic();
+}
+
+function togglePause() {
+  isPaused = !isPaused;
+  const button = document.getElementById('btnPause');
+  button.textContent = isPaused ? '▶ Devam et' : '❚❚ Duraklat';
+  button.classList.toggle('active', !isPaused);
+  button.classList.toggle('warn', isPaused);
+}
+
+function setSimSpeed(speed) {
+  if (![1, 5, 10, 20].includes(speed)) throw new RangeError(`Desteklenmeyen simülasyon hızı: ${speed}`);
+  simSpeed = speed;
+  document.getElementById('speedNow').textContent = `${speed}x`;
+  document.getElementById('hudSpeed').textContent = `${speed}x`;
+  [1, 5, 10, 20].forEach(value => {
+    const button = document.getElementById(`speed${value}`);
+    button.classList.toggle('active', value === speed);
+  });
+}
+
+function toggleSchemaModal() {
+  const modal = document.getElementById('schemaModal');
+  const opening = modal.classList.contains('hidden');
+  modal.classList.toggle('hidden', !opening);
+  if (opening) document.getElementById('schemaSummary').textContent = JSON.stringify(currentDatasetSummary, null, 2);
+}
+
+function exportBlackBox() {
+  const report = {
+    system: "BOGAZ-AI Historical AIS Research Simulator",
+    intended_use: "Research visualization only; not for vessel navigation or safety decisions.",
+    timestamp_utc: new Date().toISOString(),
+    dataset_summary: currentDatasetSummary,
+    vessel_specs_abcd: simState.specs,
+    scenario_id: scenario ? scenario.id : null,
+    simulation_metrics: scenario ? scenario.metrikler : null,
+    cpa_tcpa_now: hedefler.filter(h => h.icinde).map(h => ({ track_id: h.v.id, cpa_nm: +h.cpa.toFixed(4), tcpa_sn: +h.tcpa.toFixed(1), risk: h.risk.skor, alarm: h.alarm })),
+    audit_log: blackBoxEvents.slice().reverse()
+  };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+  a.download = 'bogaz_ai_v6_juri_raporu.json';
+  a.click();
+}
+
+// ============================================================================
+// 7. TACTICAL ENC MAP
+// ============================================================================
+const encCanvas = document.getElementById('encCanvas');
+// willReadFrequently: harita işlemcide çizilir. Ekran kartında çizilince Chrome'un grafik işlemi bazı
+// konumlarda çöküyor, 3D görüntü de beyaz kalıyordu.
+const encCtx = encCanvas.getContext('2d', { willReadFrequently: true });
+const encCard = document.getElementById('encCard');
+const encCardParent = encCard.parentNode;
+const encCardPlaceholder = document.createComment('harita kartının yeri');
+encCardParent.insertBefore(encCardPlaceholder, encCard);
+let encExpanded = false;
+
+function resizeENCMap() {
+  const rect = encCanvas.getBoundingClientRect();
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round(rect.width * pixelRatio));
+  const height = Math.max(1, Math.round(rect.height * pixelRatio));
+  if (encCanvas.width !== width || encCanvas.height !== height) {
+    encCanvas.width = width;
+    encCanvas.height = height;
+  }
+}
+
+function toggleEncExpanded() {
+  encExpanded = !encExpanded;
+  if (encExpanded) {
+    document.body.appendChild(encCard);
+    encCard.classList.add('is-expanded');
+    encCard.style.top = `${document.querySelector('.topbar').offsetHeight + 4}px`;   // hız ve senaryo butonları görünür kalsın
+    document.body.classList.add('map-expanded');
+    document.getElementById('encExpandButton').textContent = '× Kapat';
+  } else {
+    encCardPlaceholder.parentNode.insertBefore(encCard, encCardPlaceholder);
+    encCard.classList.remove('is-expanded');
+    encCard.style.top = '';
+    document.body.classList.remove('map-expanded');
+    document.getElementById('encExpandButton').textContent = '⛶ Büyüt';
+  }
+  resizeENCMap();
+  if (encExpanded) encTumu(); else encTakipEt();
+}
+
+// Harita düzlemi: Mercator, 1 birim = 0,001 derece boylam
+const mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 180 / Math.PI;
+const HX = lon => (lon - 29.065) * 1000, HY = lat => (mercY(41.115) - mercY(lat)) * 1000;
+const BIRIM_NM = 0.06 * Math.cos(41.115 * Math.PI / 180);       // bir harita birimi kaç deniz mili
+
+const enc = { x: 0, y: 0, k: 6, takip: true, katman: null, zemin: document.createElement('canvas'), anahtar: '', fare: null };
+const DERINLIK_RENK = ['#62aedb', '#93cbe8', '#bfe3f4', '#dff2fa', '#f3fafd'];
+const YERLER = [
+  ['Rumeli Feneri', 41.234, 29.103], ['Anadolu Feneri', 41.215, 29.156], ['Rumeli Kavağı', 41.183, 29.069], ['Anadolu Kavağı', 41.171, 29.094],
+  ['Sarıyer', 41.168, 29.048], ['Tarabya', 41.139, 29.049], ['Yeniköy', 41.120, 29.061], ['Beykoz', 41.133, 29.100], ['İstinye', 41.110, 29.050],
+  ['Kanlıca', 41.101, 29.073], ['Rumeli Hisarı', 41.086, 29.048], ['Bebek', 41.077, 29.037], ['Kandilli', 41.073, 29.066], ['Çengelköy', 41.050, 29.061],
+  ['Ortaköy', 41.052, 29.023], ['Beşiktaş', 41.047, 29.005], ['Üsküdar', 41.026, 29.022], ['Eminönü', 41.014, 28.967], ['Kadıköy', 40.989, 29.034]
+];
+const DENIZLER = [['KARADENİZ', 41.258, 29.135], ['MARMARA DENİZİ', 40.968, 28.982], ['HALİÇ', 41.028, 28.962]];
+const KOPRULER = [['15 Temmuz Şehitler Köprüsü', 41.0455, 29.0345], ['Fatih Sultan Mehmet Köprüsü', 41.0912, 29.0613], ['Yavuz Sultan Selim Köprüsü', 41.2030, 29.1115]];
+
+async function loadChart() {
+  const res = await fetch(`${API}/api/harita`);
+  if (!res.ok) throw new Error(`API ${res.status}`);
+  const d = await res.json();
+  const yol = (cizgiler, kapali) => {
+    const p = new Path2D();
+    for (const c of cizgiler) {
+      c.forEach(([lon, lat], i) => i ? p.lineTo(HX(lon), HY(lat)) : p.moveTo(HX(lon), HY(lat)));
+      if (kapali) p.closePath();
+    }
+    return p;
+  };
+  enc.katman = {
+    derinlik: d.derinlik.map(x => yol(x, true)), kara: yol(d.kara, true), esDerinlik: yol(d.es_derinlik), kopru: yol(d.kopru.flat(), true),
+    kopruHat: yol(d.kopru_hat), serit: yol(d.serit.flatMap(x => x.alan), true), ayirim: yol(d.ayirim, true), ayirimHat: yol(d.ayirim_hat),
+    seritSinir: yol(d.serit_sinir), kapsam: yol(d.kapsam, true), oklar: d.serit.filter(x => x.yon != null)
+  };
+  enc.anahtar = '';
+}
+loadChart().catch(e => addLog(`Deniz haritası yüklenemedi: ${e.message}`, 'crit'));
+
+const encTakipGoster = () => document.getElementById('encTakipBtn').classList.toggle('active', enc.takip);
+function encZoom(oran, mx = encCanvas.width / 2, my = encCanvas.height / 2) {
+  const k = Math.max(0.8, Math.min(160, enc.k * oran));
+  if (enc.takip) { enc.k = k; return; }
+  enc.x += (mx - encCanvas.width / 2) * (1 / enc.k - 1 / k);   // imlecin altındaki nokta yerinde kalır
+  enc.y += (my - encCanvas.height / 2) * (1 / enc.k - 1 / k);
+  enc.k = k;
+}
+function encTakipEt() { enc.takip = true; enc.k = Math.min(encCanvas.width, encCanvas.height) / 42; encTakipGoster(); }
+function encTumu() {
+  enc.takip = false; encTakipGoster();
+  enc.x = 0; enc.y = 0;
+  enc.k = Math.min(encCanvas.width / 235, encCanvas.height / 432);
+}
+encTumu(); encTakipEt();
+
+encCanvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const o = encCanvas.width / encCanvas.clientWidth;
+  encZoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.offsetX * o, e.offsetY * o);
+}, { passive: false });
+encCanvas.addEventListener('mousedown', e => { enc.surukle = { x: e.clientX, y: e.clientY }; });
+window.addEventListener('mouseup', () => { enc.surukle = null; });
+window.addEventListener('mousemove', e => {
+  if (!enc.surukle) return;
+  const o = encCanvas.width / encCanvas.clientWidth / enc.k, dx = e.clientX - enc.surukle.x, dy = e.clientY - enc.surukle.y;
+  if (enc.takip && Math.hypot(dx, dy) < 4) return;             // tıklama takibi bozmasın
+  enc.takip = false; encTakipGoster();
+  enc.x -= dx * o; enc.y -= dy * o;
+  enc.surukle = { x: e.clientX, y: e.clientY };
+});
+encCanvas.addEventListener('mousemove', e => { enc.fare = { x: e.offsetX, y: e.offsetY }; });
+encCanvas.addEventListener('mouseleave', () => { enc.fare = null; });
+
+function encYazi(c, metin, x, y, boy, renk, kenar) {
+  c.font = `600 ${boy}px Inter, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  if (kenar) { c.strokeStyle = kenar; c.lineWidth = boy / 4; c.lineJoin = 'round'; c.strokeText(metin, x, y); }
+  c.fillStyle = renk; c.fillText(metin, x, y);
+}
+
+// Durağan katmanlar yalnızca görünüm değişince yeniden çizilir
+function encZeminCiz(W, H, o) {
+  const c = enc.zemin.getContext('2d', { willReadFrequently: true }), K = enc.katman, k = enc.k;
+  enc.zemin.width = W; enc.zemin.height = H;
+  const ekran = (lat, lon) => [(HX(lon) - enc.x) * k + W / 2, (HY(lat) - enc.y) * k + H / 2];
+  c.fillStyle = '#d5d8db'; c.fillRect(0, 0, W, H);
+  c.setTransform(k, 0, 0, k, W / 2 - enc.x * k, H / 2 - enc.y * k);
+  const kalem = (yol, renk, px, kesik = []) => { c.strokeStyle = renk; c.lineWidth = px * o / k; c.setLineDash(kesik.map(v => v * o / k)); c.stroke(yol); c.setLineDash([]); };
+  c.fillStyle = '#eaf6fb'; c.fill(K.kapsam);
+  for (let i = 4; i >= 0; i--) { c.fillStyle = DERINLIK_RENK[i]; c.fill(K.derinlik[i], 'evenodd'); kalem(K.derinlik[i], 'rgba(70,120,150,0.45)', 0.5); }
+  kalem(K.esDerinlik, 'rgba(70,120,150,0.35)', 0.5);
+  c.fillStyle = 'rgba(160,120,230,0.13)'; c.fill(K.serit, 'evenodd');
+  c.fillStyle = 'rgba(198,91,208,0.28)'; c.fill(K.ayirim, 'evenodd');
+  kalem(K.ayirimHat, 'rgba(198,91,208,0.75)', 2);
+  kalem(K.seritSinir, '#b53fc0', 1, [6, 4]);
+  c.fillStyle = '#cdc47e'; c.fill(K.kara, 'evenodd'); kalem(K.kara, '#4b4a2a', 0.9);
+  c.fillStyle = '#6b5a2c'; c.fill(K.kopru); kalem(K.kopru, '#1f1a0c', 1); kalem(K.kopruHat, '#5b4a22', 1.4);
+  kalem(K.kapsam, '#b53fc0', 1, [10, 5]);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+
+  // şerit yön okları
+  for (const { yon, merkez: [lon, lat] } of K.oklar) {
+    const [x, y] = ekran(lat, lon), b = Math.max(5, Math.min(13, k * 1.1)) * o;
+    c.save(); c.translate(x, y); c.rotate(yon * DEG); c.fillStyle = 'rgba(181,63,192,0.6)';
+    c.beginPath(); c.moveTo(0, -b); c.lineTo(b * 0.55, -b * 0.2); c.lineTo(b * 0.2, -b * 0.2); c.lineTo(b * 0.2, b); c.lineTo(-b * 0.2, b); c.lineTo(-b * 0.2, -b * 0.2); c.lineTo(-b * 0.55, -b * 0.2);
+    c.closePath(); c.fill(); c.restore();
+  }
+  // enlem-boylam ağı
+  const adim = [0.1, 0.05, 0.02, 0.01, 0.005, 0.002].reduce((a, v) => v * 1000 * k >= 75 * o ? v : a, 0.1);
+  const lon0 = 29.065 + (enc.x - W / 2 / k) / 1000, lon1 = 29.065 + (enc.x + W / 2 / k) / 1000;
+  const enlem = y => Math.atan(Math.sinh((mercY(41.115) - y / 1000) * Math.PI / 180)) * 180 / Math.PI;
+  const lat0 = enlem(enc.y + H / 2 / k), lat1 = enlem(enc.y - H / 2 / k), hane = adim < 0.01 ? 3 : 2;
+  c.strokeStyle = 'rgba(40,60,80,0.2)'; c.lineWidth = o * 0.6; c.fillStyle = '#33414d'; c.font = `${8.5 * o}px JetBrains Mono, monospace`;
+  for (let i = Math.ceil(lon0 / adim); i * adim < lon1; i++) { const x = ekran(41, i * adim)[0]; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); c.textAlign = 'left'; c.textBaseline = 'bottom'; c.fillText(`${(i * adim).toFixed(hane)}°D`, x + 2 * o, H - 2 * o); }
+  for (let i = Math.ceil(lat0 / adim); i * adim < lat1; i++) { const y = ekran(i * adim, 29)[1]; c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillText(`${(i * adim).toFixed(hane)}°K`, W - 2 * o, y - 1 * o); }
+
+  const yb = Math.max(8, Math.min(13, 6 + k * 0.6)) * o;
+  for (const [ad, lat, lon] of DENIZLER) encYazi(c, ad, ...ekran(lat, lon), yb * 1.15, 'rgba(30,90,140,0.75)');
+  if (k / o > 1.6) for (const [ad, lat, lon] of YERLER) encYazi(c, ad, ...ekran(lat, lon), yb, '#3a3413', 'rgba(225,218,165,0.85)');
+  if (k / o > 3.5) for (const [ad, lat, lon] of KOPRULER) { const [x, y] = ekran(lat, lon); encYazi(c, ad, x, y - 12 * o, yb * 0.9, '#7f1d1d', 'rgba(255,255,255,0.85)'); }
+}
+
+function gemiRengi(tip) {
+  return { Tanker: '#e5322d', Yük: '#f7e017', Yolcu: '#3b4cf0', Römorkör: '#4fe3d0', Kılavuz: '#4fe3d0', Balıkçı: '#ff9a1f' }[gemiTuru(tip)] || '#ffffff';
+}
+
+function encUcgen(c, x, y, cog, boy, dolgu, kenar, kalinlik) {
+  c.save(); c.translate(x, y); c.rotate(cog * DEG);
+  c.beginPath(); c.moveTo(0, -boy); c.lineTo(boy * 0.58, boy * 0.72); c.lineTo(-boy * 0.58, boy * 0.72); c.closePath();
+  c.fillStyle = dolgu; c.fill(); c.strokeStyle = kenar; c.lineWidth = kalinlik; c.stroke(); c.restore();
+}
+
+function drawENCMap(ownX, ownZ) {
+  resizeENCMap();
+  const W = encCanvas.width, H = encCanvas.height, o = W / (encCanvas.clientWidth || W), c = encCtx;
+  if (!enc.katman) { c.fillStyle = '#d5d8db'; c.fillRect(0, 0, W, H); encYazi(c, 'Deniz haritası yükleniyor…', W / 2, H / 2, 11 * o, '#33414d'); return; }
+
+  const own = scenario ? scenario.own : { ...worldToLatLon(ownX, ownZ), cog: -simState.yaw / DEG, sog: simState.speedKnots };
+  const ox = HX(own.lon), oy = HY(own.lat);
+  if (enc.takip && (Math.abs(ox - enc.x) * enc.k > W * 0.22 || Math.abs(oy - enc.y) * enc.k > H * 0.22)) {
+    enc.x = ox; enc.y = oy - H * 0.12 / enc.k;                  // önünü daha çok göster
+  }
+  const anahtar = [enc.x, enc.y, enc.k, W, H].join();
+  if (anahtar !== enc.anahtar) { encZeminCiz(W, H, o); enc.anahtar = anahtar; }
+  c.drawImage(enc.zemin, 0, 0);
+
+  const k = enc.k, X = lon => (HX(lon) - enc.x) * k + W / 2, Y = lat => (HY(lat) - enc.y) * k + H / 2;
+  const izCiz = (iz, renk, kesik) => {
+    c.beginPath(); iz.forEach((p, i) => i && !(iz.kopuk && iz.kopuk[i]) ? c.lineTo(X(p[2]), Y(p[1])) : c.moveTo(X(p[2]), Y(p[1])));
+    c.strokeStyle = renk; c.lineWidth = 1.8 * o; c.setLineDash(kesik.map(v => v * o)); c.stroke(); c.setLineDash([]);
+  };
+  if (scenario) {
+    if (scenario.gercek_iz.length) izCiz(scenario.gercek_iz, '#d97706', [5, 3]);
+    izCiz(scenario.iz, '#059669', []);
+  }
+
+  const px = X(own.lon), py = Y(own.lat);
+  // 2 nm CPA halkası
+  c.beginPath(); c.arc(px, py, 2 / BIRIM_NM * k, 0, Math.PI * 2);
+  c.strokeStyle = 'rgba(5,150,105,0.55)'; c.lineWidth = o; c.setLineDash([4 * o, 4 * o]); c.stroke(); c.setLineDash([]);
+
+  const boy = Math.max(4, Math.min(9, 3.2 + k / o * 0.35)) * o;
+  const vektor = (x, y, cog, sog, renk) => {                    // 3 dakikalık hız vektörü
+    const u = sog * 3 / 60 / BIRIM_NM * k;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.sin(cog * DEG) * u, y - Math.cos(cog * DEG) * u);
+    c.strokeStyle = renk; c.lineWidth = 1.1 * o; c.stroke();
+  };
+  let secili = null, enYakinPx = 12 * o;
+  const sirali = scenario ? [...hedefler].sort((a, b) => (a.alarm ? 1 : 0) - (b.alarm ? 1 : 0)) : [];
+  for (const h of sirali) {
+    const x = X(h.cLon ?? h.lon), y = Y(h.cLat ?? h.lat);
+    if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+    const buyuk = h.alarm ? 1.25 : (Number(h.v.boy) || 0) >= 100 ? 1.15 : 0.85;
+    c.globalAlpha = h.yas > 90 ? 0.5 : 1;                       // eskiyen AIS kaydı soluk
+    if (h.sog > 0.5) vektor(x, y, h.cog, h.sog, '#1f2a6b');
+    encUcgen(c, x, y, h.cog, boy * buyuk, gemiRengi(h.v.tip), '#1f2a6b', 0.9 * o);
+    c.globalAlpha = 1;
+    if (h.alarm) {
+      c.beginPath(); c.arc(x, y, boy * 2, 0, Math.PI * 2); c.lineWidth = 2 * o;
+      c.strokeStyle = h.alarm === 'kritik' ? '#dc2626' : '#f59e0b'; c.stroke();
+    }
+    if (enc.fare) { const d = Math.hypot(x - enc.fare.x * o, y - enc.fare.y * o); if (d < enYakinPx) { enYakinPx = d; secili = h; } }
+  }
+  vektor(px, py, own.cog, own.sog, '#065f46');
+  encUcgen(c, px, py, own.cog, boy * 1.6, '#10b981', '#ffffff', 1.6 * o);
+  c.beginPath(); c.arc(px, py, boy * 2.1, 0, Math.PI * 2); c.strokeStyle = '#047857'; c.lineWidth = 1.4 * o; c.stroke();
+
+  // ölçek çubuğu ve kuzey oku
+  const mil = [5, 2, 1, 0.5, 0.2, 0.1].find(v => v / BIRIM_NM * k < W * 0.3) || 0.1, en = mil / BIRIM_NM * k, sx = W - en - 12 * o, sy = 14 * o;
+  c.fillStyle = 'rgba(255,255,255,0.75)'; c.fillRect(sx - 6 * o, sy - 8 * o, en + 12 * o, 24 * o);
+  for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#fff' : '#111'; c.fillRect(sx + en * i / 4, sy - 3 * o, en / 4, 5 * o); }
+  c.strokeStyle = '#111'; c.lineWidth = 0.8 * o; c.strokeRect(sx, sy - 3 * o, en, 5 * o);
+  encYazi(c, `${mil} NM`, sx + en / 2, sy + 9 * o, 9 * o, '#111');
+  encUcgen(c, W - 16 * o, 46 * o, 0, 8 * o, '#111827', '#fff', o); encYazi(c, 'K', W - 16 * o, 62 * o, 10 * o, '#111827', '#fff');
+
+  const ipucu = document.getElementById('encTip');
+  ipucu.style.display = secili ? 'block' : 'none';
+  if (secili) {
+    ipucu.textContent = `${secili.v.gorsel.id}${secili.v.boy ? ` · ${secili.v.boy} m` : ''}\nSOG ${secili.sog} kn · COG ${secili.cog}°\nMesafe ${secili.mesafe.toFixed(2)} nm\nCPA ${secili.cpa.toFixed(2)} nm · TCPA ${Math.round(secili.tcpa)} sn\nRisk ${secili.risk.skor}/100`;
+    ipucu.style.left = `${Math.max(0, Math.min(enc.fare.x + 14, encCanvas.clientWidth - 190))}px`;
+    ipucu.style.top = `${Math.max(0, Math.min(enc.fare.y + 14, encCanvas.clientHeight - 95))}px`;
+  }
+}
+
+// ============================================================================
+// 8. MAIN RENDER & PRECISION KINEMATIC PURE-PURSUIT LOOP
+// ============================================================================
+const arOverlay = document.getElementById('arOverlay');
+let lastTime = performance.now(), sonKare = lastTime;
+
+function projectToScreen(vec3) {
+  const v = vec3.clone().project(camera);
+  if (v.z > 1) return null;
+  return { x: (v.x * 0.5 + 0.5) * canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * canvas.clientHeight };
+}
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const frameDt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  const gercekDt = Math.min(0.5, (now - sonKare) / 1000);   // senaryo saati düşük FPS'te de geri kalmasın
+  sonKare = now;
+  const dt = isPaused ? 0 : frameDt;                        // su, radar, köprü trafiği: gerçek hız
+  simElapsedSeconds += dt;
+
+  const wrap = document.getElementById('viewportWrap');
+  if (canvas.width !== wrap.clientWidth || canvas.height !== wrap.clientHeight) {
+    renderer.setSize(wrap.clientWidth, wrap.clientHeight, false);
+    camera.aspect = wrap.clientWidth / wrap.clientHeight;
+    camera.updateProjectionMatrix();
+  }
+
+  waterUniforms.time.value += dt;
+  skyUniforms.time.value += dt;
+  if (ownshipMesh.userData.radarScanner) ownshipMesh.userData.radarScanner.rotation.y += dt * 2.4;
+
+  // Visual pure-pursuit lookahead used for the schematic route-following demo.
+  const chNow = getChannelInfoAtXZ(simState.x, simState.z);
+  if (scenario) {
+    stepScenario(isPaused ? 0 : gercekDt * simSpeed);
+  } else {
+    simState.speedKnots = Math.max(5.8, 13.0 - simState.currentKnots * 0.65);
+    const lookaheadT = Math.min(0.98, chNow.t + 0.022);
+    const lookPt = channelCurve.getPoint(lookaheadT);
+    const lookTan = channelCurve.getTangent(lookaheadT).normalize();
+    const lookRight = new THREE.Vector3(-lookTan.z, 0, lookTan.x);
+    const lookCh = getChannelInfoAtXZ(lookPt.x, lookPt.z);
+
+    // Stay safely in the Starboard (right) TSS lane: ~26% of half-width, widened to 38% if dodging rogue ship
+    const desiredOffset = Math.min(simState.anomalyMode === 'rogue' ? 68 : 48, lookCh.halfW * (simState.anomalyMode === 'rogue' ? 0.38 : 0.26));
+    const targetX = lookPt.x + lookRight.x * desiredOffset;
+    const targetZ = lookPt.z + lookRight.z * desiredOffset;
+
+    const desiredYaw = Math.atan2(-(targetX - simState.x), -(targetZ - simState.z));
+    let yawDiff = desiredYaw - simState.yaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+
+    // Realistic tanker rudder rate limit + smooth tracking
+    const maxTurnRate = 0.28 * dt;
+    simState.yaw += Math.max(-maxTurnRate, Math.min(maxTurnRate, yawDiff * 2.2 * dt));
+
+    const speedWorld = 24.0 * (simState.speedKnots / 10.0);
+    simState.x += -Math.sin(simState.yaw) * speedWorld * dt;
+    simState.z += -Math.cos(simState.yaw) * speedWorld * dt;
+
+    // Hard Shore Repulsion Safety Shield (Never allows any hull corner near shallow shore!)
+    const maxSafeOffset = chNow.halfW - 44;
+    if (Math.abs(chNow.signedCrossTrack) > maxSafeOffset) {
+      const clampedOffset = Math.sign(chNow.signedCrossTrack) * maxSafeOffset;
+      simState.x = chNow.centerX + chNow.rightVec.x * clampedOffset;
+      simState.z = chNow.centerZ + chNow.rightVec.z * clampedOffset;
+    }
+
+    if (chNow.t >= 0.94) placeShipAtProgress(0.04);
+  }
+
+  const ownPos = new THREE.Vector3(simState.x, 0, simState.z);
+  const crabAngle = scenario && demoTur === 'akinti' ? -akintiPruvasi(scenario.own).duzeltme * DEG : (simState.currentKnots * 0.022) * Math.sin(simState.yaw);
+  ownshipMesh.position.copy(ownPos);
+  ownshipMesh.position.y = Math.sin(simElapsedSeconds * 2) * 0.22;
+  ownshipMesh.rotation.y = simState.yaw + crabAngle;
+  waterUniforms.shipPos.value.copy(ownPos); waterUniforms.shipScale.value = ownshipMesh.scale.x;
+  waterUniforms.shipHeading.value = simState.yaw;
+
+  // Compute True Shore Distance from 4-Corner OBB Hull
+  const hullCorners = computeHullCornersWorld(ownPos.x, ownPos.z, simState.yaw + crabAngle, simState.specs);
+  let minShoreUnits = 999;
+  const obbArr = obbSafetyLine.geometry.attributes.position.array;
+  for (let i = 0; i < 5; i++) {
+    const c = hullCorners[i % 4];
+    obbArr[i * 3] = c.x; obbArr[i * 3 + 1] = 1.6; obbArr[i * 3 + 2] = c.z;
+    if (i < 4) {
+      const cCh = getChannelInfoAtXZ(c.x, c.z);
+      minShoreUnits = Math.min(minShoreUnits, cCh.halfW - Math.abs(cCh.signedCrossTrack));
+    }
+  }
+  obbSafetyLine.geometry.attributes.position.needsUpdate = true;
+  simState.shoreClearanceUnits = Math.max(85, Math.round(minShoreUnits * 2.7));
+
+  // Update Predicted Trajectory Fan directly ahead of Ownship
+  const showRouteFan = document.getElementById('toggleRouteFan').checked;
+  mcLines.forEach((line, k) => {
+    line.visible = showRouteFan;
+    const spread = (k - 10) * 1.9;
+    const arr = line.geometry.attributes.position.array;
+    for (let s = 0; s < 12; s++) {
+      if (scenario) {
+        const q = izDurumu(scenario.iz, Math.min(scenario.T + s * 25, scenario.iz[scenario.iz.length - 1][0]));
+        const qw = latLonToWorld(q.lat, q.lon), yan = (k - 10) * 1.9 * (s / 11);
+        arr[s * 3] = qw.x + Math.cos(q.cog * DEG) * yan; arr[s * 3 + 1] = 1.4; arr[s * 3 + 2] = qw.z + Math.sin(q.cog * DEG) * yan;
+        continue;
+      }
+      const ft = Math.min(0.99, chNow.t + s * 0.005);
+      const fp = channelCurve.getPoint(ft);
+      const ftan = channelCurve.getTangent(ft).normalize();
+      const fr = new THREE.Vector3(-ftan.z, 0, ftan.x);
+      const fCh = getChannelInfoAtXZ(fp.x, fp.z);
+      const baseOff = Math.min(48, fCh.halfW * 0.26);
+      const p = fp.addScaledVector(fr, baseOff + spread * (s / 11));
+      arr[s * 3] = p.x; arr[s * 3 + 1] = 1.4; arr[s * 3 + 2] = p.z;
+    }
+    line.geometry.attributes.position.needsUpdate = true;
+  });
+
+  // Update Traffic Vessels
+  let minCenterGap = 2.5, minVisualHullGap = 2.5;
+  if (!scenario) trafficVessels.forEach(v => {
+    if (v.mesh.userData && v.mesh.userData.radarScanner) v.mesh.userData.radarScanner.rotation.y += dt * 2.4;
+    if (v.isVapur) {
+      v.crossPhase += dt * 0.14;
+      const pt = channelCurve.getPoint(v.t); const tan = channelCurve.getTangent(v.t).normalize();
+      const r = new THREE.Vector3(-tan.z, 0, tan.x); const ch = getChannelInfoAtXZ(pt.x, pt.z);
+      const pos = pt.clone().addScaledVector(r, Math.sin(v.crossPhase) * (ch.halfW * 0.72));
+      v.x = pos.x; v.z = pos.z; v.mesh.position.copy(pos);
+      v.mesh.rotation.y = Math.atan2(-r.x * Math.cos(v.crossPhase), -r.z * Math.cos(v.crossPhase));
+    } else {
+      v.t += v.dir * dt * 0.0044;
+      if (v.t < 0.03) { v.t = 0.94; v.isRogue = false; }
+      if (v.t > 0.95) v.t = 0.04;
+      const pt = channelCurve.getPoint(v.t); const tan = channelCurve.getTangent(v.t).normalize();
+      const r = new THREE.Vector3(-tan.z, 0, tan.x); const ch = getChannelInfoAtXZ(pt.x, pt.z);
+      const laneOff = v.isRogue ? ch.halfW * 0.14 : ch.halfW * v.laneFrac;
+      const pos = pt.clone().addScaledVector(r, laneOff);
+      if (v.isSpoofed) pos.x += Math.sin(simElapsedSeconds * 10) * 140;
+      v.x = pos.x; v.z = pos.z; v.mesh.position.copy(pos);
+      v.mesh.rotation.y = Math.atan2(-tan.x * v.dir, -tan.z * v.dir);
+    }
+
+    const centerDist = Math.hypot(v.x - ownPos.x, v.z - ownPos.z);
+    let minCornerDist = centerDist;
+    hullCorners.forEach(hc => { minCornerDist = Math.min(minCornerDist, Math.hypot(v.x - hc.x, v.z - hc.z)); });
+
+    v.visualCenterGap = +(centerDist / 420).toFixed(2);
+    v.visualHullGap = +(minCornerDist / 420).toFixed(2);
+    if (v.visualCenterGap < minCenterGap) minCenterGap = v.visualCenterGap;
+    if (v.visualHullGap < minVisualHullGap) minVisualHullGap = v.visualHullGap;
+  });
+
+  const kritikVar = scenario && hedefler.some(h => h.alarm === 'kritik');
+  obbSafetyLine.material.color.setHex(kritikVar || (!scenario && minVisualHullGap < 0.25) ? 0xef4444 : 0x34d399);
+
+  bridgeTrafficLights.forEach(b => {
+    b.mesh.position.x += b.dir * dt * 42;
+    if (b.mesh.position.x > b.limit) b.mesh.position.x = -b.limit;
+    if (b.mesh.position.x < -b.limit) b.mesh.position.x = b.limit;
+  });
+
+  // Camera Positioning (Bridge view positioned on upper navigation bridge looking cleanly over the bow)
+  const fwd = new THREE.Vector3(-Math.sin(simState.yaw), 0, -Math.cos(simState.yaw));
+  const go = ownshipMesh.scale.x, gk = Math.max(0.3, go);
+  if (cameraMode === 'bridge') {
+    camera.position.lerp(ownPos.clone().addScaledVector(fwd, -16 * go).add(new THREE.Vector3(0, 26.5 * go, 0)), 0.2);
+    camera.lookAt(ownPos.clone().addScaledVector(fwd, 280).add(new THREE.Vector3(0, 14 * go, 0)));
+  } else if (cameraMode === 'bow') {
+    camera.position.lerp(ownPos.clone().addScaledVector(fwd, 56 * go).add(new THREE.Vector3(0, 11.5 * go, 0)), 0.2);
+    camera.lookAt(ownPos.clone().addScaledVector(fwd, 300).add(new THREE.Vector3(0, 11 * go, 0)));
+  } else if (cameraMode === 'drone') {
+    camera.position.lerp(ownPos.clone().addScaledVector(fwd, -145 * gk).add(new THREE.Vector3(52 * gk, 76 * gk, 0)), 0.14);
+    camera.lookAt(ownPos.clone().addScaledVector(fwd, 130 * gk).add(new THREE.Vector3(0, 8 * gk, 0)));
+  } else {
+    camera.position.set(
+      ownPos.x + Math.sin(freeCamAngle.yaw) * Math.cos(freeCamAngle.pitch) * freeCamAngle.dist,
+      Math.max(8, Math.sin(freeCamAngle.pitch) * freeCamAngle.dist),
+      ownPos.z + Math.cos(freeCamAngle.yaw) * Math.cos(freeCamAngle.pitch) * freeCamAngle.dist
+    );
+    camera.lookAt(ownPos.x, 12, ownPos.z);
+  }
+
+  // AR Overlays
+  let arHtml = '';
+  if (document.getElementById('toggleAR').checked) {
+    trafficVessels.forEach(v => {
+      if (scenario && (!v.h || !v.h.icinde || (v.h.mesafe > 0.8 && !v.h.alarm && v.h.v.id !== DEMO_TRACK))) return;
+      const p = projectToScreen(new THREE.Vector3(v.x, scenario ? 10 : 22, v.z));
+      if (p && p.x > 0 && p.x < wrap.clientWidth && p.y > 0 && p.y < wrap.clientHeight) {
+        const sinif = scenario ? (v.h.alarm === 'kritik' ? 'danger' : v.h.alarm) : v.isRogue ? 'danger' : '';
+        const bilgi = scenario ? `CPA ${v.h.cpa.toFixed(2)} nm | TCPA ${tcpaMetni(v.h.tcpa)} | RİSK ${v.h.risk.skor}` : 'demo';
+        arHtml += `<div class="ar-tag ${sinif}" style="left:${p.x}px;top:${p.y}px;"><b>${v.id}</b> | ${bilgi}</div>`;
+      }
+    });
+    landmarkAnchors.forEach(lm => {
+      if (lm.pos.distanceTo(camera.position) < 2800) {
+        const p = projectToScreen(lm.pos);
+        if (p && p.x > 20 && p.x < wrap.clientWidth - 20 && p.y > 20 && p.y < wrap.clientHeight - 20) {
+          arHtml += `<div class="ar-tag landmark" style="left:${p.x}px;top:${p.y}px;">${lm.label}</div>`;
+        }
+      }
+    });
+  }
+  arOverlay.innerHTML = arHtml;
+
+  // UI Updates
+  const ll = scenario ? scenario.own : worldToLatLon(ownPos.x, ownPos.z);
+  const cogDeg = ((-simState.yaw * 180 / Math.PI) + 360) % 360;
+  document.getElementById('mPos').innerText = `${ll.lat.toFixed(4)}°N ${ll.lon.toFixed(4)}°E`;
+  document.getElementById('mSog').innerText = `${simState.speedKnots.toFixed(1)} kn`;
+  document.getElementById('mHdg').innerText = `${cogDeg.toFixed(1)}°`;
+
+  let reg = "SARAYBURNU & KIZ KULESİ";
+  if (chNow.t > 0.72) reg = "YAVUZ SULTAN SELİM KÖPRÜSÜ & KARADENİZ";
+  else if (chNow.t > 0.42) reg = "KANDİLLİ & RUMELİ HİSARI (FSM)";
+  else if (chNow.t > 0.18) reg = "ORTAKÖY & 15 TEMMUZ KÖPRÜSÜ";
+  document.getElementById('hudRegion').innerText = reg;
+
+  if (scenario && now - sonPanel > 200) { sonPanel = now; updateScenarioPanels(); }   // metin panelleri saniyede 5 kez
+
+  cakarlariCiz(now);
+  akintiCiz(now);
+  drawENCMap(ownPos.x, ownPos.z);
+  renderer.render(scene, camera);
+}
+
+// Grafik bağlantısı koparsa: tarayıcı geri getirmezse sayfa kaldığı senaryo ve andan yeniden açılır
+let kopusZamani = 0;
+canvas.addEventListener('webglcontextlost', () => {
+  const an = kopusZamani = performance.now();
+  document.getElementById('demoBanner').textContent = '3D görüntü yenileniyor…';
+  setTimeout(() => {
+    if (kopusZamani !== an || !renderer.getContext().isContextLost()) return;
+    const onceki = Number(sessionStorage.getItem('kopus') || 0);
+    if (Date.now() - onceki < 30000) { addLog('3D görüntü geri gelmedi. Chrome kapatılıp yeniden açılmalı; harita ve grafikler çalışmaya devam eder.', 'crit'); return; }
+    sessionStorage.setItem('kopus', Date.now());
+    if (scenario) sessionStorage.setItem('kaldigi', JSON.stringify({ id: scenario.id, T: scenario.T, olay: !!scenario.olay, ham: !!scenario.ham }));
+    location.reload();
+  }, 2500);
+});
+canvas.addEventListener('webglcontextrestored', () => { kopusZamani = 0; document.getElementById('demoBanner').textContent = ''; });
+
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
