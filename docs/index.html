@@ -96,6 +96,8 @@
   .hud-item span { color: #94a3b8; font-size: 9px; margin-right: 4px; }
   .hud-item b { color: #38bdf8; }
 
+  .zaman-bar { bottom: 58px !important; align-items: center; gap: 8px; font: 700 11px 'JetBrains Mono', monospace; color: #e2e8f0; }
+  .zaman-bar input { width: min(380px, 26vw); accent-color: #38bdf8; cursor: pointer; }
   .loc-bar {
     position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 5px; background: rgba(4, 10, 20, 0.9); border: 1px solid rgba(148, 163, 184, 0.25);
@@ -289,6 +291,14 @@
     <div class="alarm-banner" id="alarmBanner"></div>
     <div class="demo-banner" id="demoBanner"></div>
 
+    <div class="loc-bar zaman-bar" title="Geçiş kaydı: çubuğu sürükleyerek istediğiniz ana dönün">
+      <button class="btn" id="btnGeri" onclick="geriOynat()">⏪ Geri sar</button>
+      <button class="btn" onclick="zamanaGit(scenario && scenario.T - 30)">−30 sn</button>
+      <span id="zamanSol">00:00:00</span>
+      <input type="range" id="zamanCubugu" min="0" max="1" step="1" value="0" aria-label="Geçiş zamanı">
+      <span id="zamanSag">00:00:00</span>
+      <button class="btn" onclick="zamanaGit(scenario && scenario.T + 30)">+30 sn</button>
+    </div>
     <div class="loc-bar">
       <span style="font-size:10px;color:#94a3b8;align-self:center;margin-right:4px;font-weight:700;">BÖLGEYE GİT:</span>
       <button class="btn" onclick="teleportTo(0.06)">1. Sarayburnu & Kız Kulesi</button>
@@ -2024,6 +2034,40 @@ function updateXaiBars(tss, cur, col) {
   document.getElementById('xaiCurVal').innerText = `%${cur}`; document.getElementById('xaiCurBar').style.width = `${cur}%`;
   document.getElementById('xaiColVal').innerText = `%${col}`; document.getElementById('xaiColBar').style.width = `${col}%`;
 }
+
+// Geçiş kaydı: geri sarma, atlama ve zaman çubuğu. Sahne her an yalnız scenario.T'den hesaplanır.
+let geriSariyor = false, geriSon = 0;
+const zamanYaz = sn => [sn / 3600, sn / 60 % 60, sn % 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':');
+function zamanaGit(T) {
+  if (!scenario) return;
+  scenario.T = Math.max(scenario.iz[0][0], Math.min(scenario.iz[scenario.iz.length - 1][0], T));
+  alarmDurumu.clear();
+}
+function geriOynat() {
+  geriSariyor = !geriSariyor && !!scenario;
+  if (geriSariyor && !isPaused) togglePause();
+  geriSon = performance.now();
+}
+document.getElementById('zamanCubugu').addEventListener('input', e => {
+  geriSariyor = false;
+  if (scenario) zamanaGit(scenario.iz[0][0] + Number(e.target.value));
+});
+(function zamanDongusu(now) {
+  requestAnimationFrame(zamanDongusu);
+  if (!scenario) return;
+  const bas = scenario.iz[0][0], son = scenario.iz[scenario.iz.length - 1][0];
+  if (geriSariyor && !isPaused) geriSariyor = false;            // "Devam et" geri sarmayı bitirir
+  if (geriSariyor) {
+    zamanaGit(scenario.T - Math.min(0.5, Math.max(0, now - geriSon) / 1000) * simSpeed);
+    geriSon = now;
+    if (scenario.T <= bas) geriSariyor = false;
+  }
+  const c = document.getElementById('zamanCubugu'), g = Math.round(scenario.T - bas);
+  c.max = Math.round(son - bas); c.value = g;
+  document.getElementById('zamanSol').textContent = zamanYaz(g);
+  document.getElementById('zamanSag').textContent = zamanYaz(Math.round(son - bas));
+  document.getElementById('btnGeri').classList.toggle('active', geriSariyor);
+})(performance.now());
 
 function resetSim() {
   if (isPaused) togglePause();
