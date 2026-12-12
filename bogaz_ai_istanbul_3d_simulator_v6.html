@@ -263,7 +263,7 @@
 
     <div class="bridge-hud">
       <div class="hud-item"><span>BÖLGE:</span><b id="hudRegion">SARAYBURNU - KIZ KULESİ GİRİŞİ</b></div>
-      <div class="hud-item"><span>SAAT:</span><b id="hudSaat">--:--:--</b></div><script>(()=>{const e=document.getElementById('hudSaat'),y=()=>{e.textContent=new Date().toLocaleTimeString('tr-TR',{timeZone:'Europe/Istanbul',hour12:false})};y();setInterval(y,1000)})();</script>
+      <div class="hud-item"><span title="Sahne saati: seçilen ışığa göre başlar, simülasyonla ilerler">SAAT:</span><b id="hudSaat">--:--:--</b></div>
       <div class="hud-item"><span>SİM. ZAMANI:</span><b id="hudClock">00:00:00</b></div>
       <div class="hud-item"><span>HIZ ÇARPANI:</span><b id="hudSpeed" style="color:#fbbf24;">10x</b></div>
     </div>
@@ -1710,6 +1710,7 @@ function updateScenarioPanels() {
   updateXaiBars(...(ilk ? [ilk.risk.c, ilk.risk.t, ilk.risk.d] : [0, 0, 0]).map(v => Math.round(v * 100)));
   const gecen = Math.round(scenario.T - scenario.iz[0][0]), iki = n => String(n).padStart(2, '0');
   document.getElementById('hudClock').textContent = `${iki(Math.floor(gecen / 3600))}:${iki(Math.floor(gecen / 60) % 60)}:${iki(gecen % 60)}`;
+  sahneSaatiYaz(gecen);
 }
 
 checkBackendAndLoad();
@@ -1827,6 +1828,15 @@ function setCamera(mode) {
   document.getElementById('cam' + mode.charAt(0).toUpperCase() + mode.slice(1)).classList.add('active');
 }
 
+// Sahne saati: ışık seçimi başlangıcı belirler (öğle 12:00, kızıl gece 19:00, gece 23:00), simülasyon süresi üstüne eklenir
+let sahneGecen = 0;
+function sahneSaatiYaz(gecen = sahneGecen) {
+  sahneGecen = gecen;
+  const aktif = id => document.getElementById(id).classList.contains('active');
+  const t = ((aktif('todDay') ? 12 : aktif('todNight') ? 23 : 19) * 3600 + Math.max(0, Math.floor(gecen))) % 86400;
+  document.getElementById('hudSaat').textContent = [t / 3600, t / 60 % 60, t % 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':');
+}
+['todSunset', 'todDay', 'todNight'].forEach(id => document.getElementById(id).addEventListener('click', () => sahneSaatiYaz()));
 function setTimeOfDay(tod) {
   ['todSunset', 'todDay', 'todNight'].forEach(id => document.getElementById(id).classList.remove('active'));
   document.getElementById('tod' + tod.charAt(0).toUpperCase() + tod.slice(1)).classList.add('active');
